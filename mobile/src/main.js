@@ -1,294 +1,231 @@
 import dataset from './dataset.json';
 
 /* =========================================================================
-   THEME MANAGEMENT
+   MINIMAL MONOCHROME SVG ICONS (Lucide style)
    ========================================================================= */
+const ICONS = {
+  bolt: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+  inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+  layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+  barChart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+  search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+  back: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
+  sun: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+  refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  unlock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>',
+  chevronRight: '<polyline points="9 18 15 12 9 6"/>',
+  arrowDown: '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+};
+
+function icon(name, cls = 'icon') {
+  return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+}
+
+/* =========================================================================
+   THEME (DEFAULT: LIGHT)
+   ========================================================================= */
+const THEME_KEY = 'jev-ai-theme-v2';
+
 function getStoredTheme() {
   try {
-    return localStorage.getItem('jev-ai-theme') || 'dark';
+    return localStorage.getItem(THEME_KEY) || 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 
-function setTheme(theme) {
+function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#0E0E10' : '#F8F9FA');
   try {
-    localStorage.setItem('jev-ai-theme', theme);
+    localStorage.setItem(THEME_KEY, theme);
   } catch {
-    // Storage unavailable
+    // ignore storage errors
   }
   state.theme = theme;
 }
 
-function toggleTheme() {
-  const next = state.theme === 'dark' ? 'light' : 'dark';
-  setTheme(next);
-  render();
-}
+const DEMO_REF_DATE = new Date('2027-01-15T12:00:00Z');
 
-// Apply theme immediately on load
-const initialTheme = getStoredTheme();
-document.documentElement.setAttribute('data-theme', initialTheme);
+const CONFIGURED_VAULTS = [
+  { key: 'vault:bny-mellon-master', provider: 'Azure Key Vault', rotated: '2027-01-02' },
+  { key: 'vault:euroclear-master', provider: 'Azure Key Vault', rotated: '2027-01-05' },
+  { key: 'vault:jpmorgan-master', provider: 'HashiCorp Vault', rotated: '2027-01-04' },
+  { key: 'vault:dtcc-master', provider: 'HashiCorp Vault', rotated: '2027-01-03' },
+];
 
 /* =========================================================================
-   TOAST NOTIFICATION SYSTEM (replaces alert())
+   STATE
    ========================================================================= */
-function showToast(title, message, icon = '✅', duration = 3500) {
+let state = {
+  items: dataset,
+  selectedId: dataset[0]?.id || null,
+  selectedEventIdx: 0,
+  activeTab: 'queue', // 'queue' | 'detail' | 'pipeline' | 'reports'
+  detailSubTab: 'draft', // 'draft' | 'decisions' | 'audit'
+  filter: 'ALL', // 'ALL' | 'HIGH_URGENCY' | 'ENCRYPTED' | 'MULTI_EVENT' | 'HITL' | 'CREDENTIALS'
+  searchQuery: '',
+  selectedElectionOption: 0,
+  theme: getStoredTheme(),
+};
+
+document.documentElement.setAttribute('data-theme', state.theme);
+
+/* =========================================================================
+   HELPERS
+   ========================================================================= */
+function showToast(msg) {
   let container = document.querySelector('.toast-container');
   if (!container) {
     container = document.createElement('div');
     container.className = 'toast-container';
     document.body.appendChild(container);
   }
-
-  const toast = document.createElement('div');
-  toast.className = 'toast';
-  toast.innerHTML = `
-    <span class="toast-icon">${icon}</span>
-    <div class="toast-body">
-      <div class="toast-title">${title}</div>
-      <div class="toast-message">${message}</div>
-    </div>
-  `;
-  container.appendChild(toast);
-
-  setTimeout(() => {
-    toast.classList.add('toast-exit');
-    setTimeout(() => toast.remove(), 300);
-  }, duration);
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = `${icon('check', 'icon icon-sm')}<span>${msg}</span>`;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
 }
 
-/* =========================================================================
-   APP STATE
-   ========================================================================= */
-let state = {
-  items: dataset,
-  selectedId: dataset[0]?.id || null,
-  activeTab: 'queue',        // 'queue' | 'detail' | 'pipeline' | 'reports'
-  detailSubTab: 'draft',     // 'draft' | 'details' | 'timeline'
-  filter: 'ALL',             // 'ALL' | 'ACTIONABLE' | 'OCR' | 'HIGH_URGENCY' | 'HITL'
-  searchQuery: '',
-  selectedElectionOption: 0,
-  theme: initialTheme,
-};
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
-/* =========================================================================
-   HELPER FUNCTIONS
-   ========================================================================= */
 function getSelectedItem() {
-  return state.items.find((item) => item.id === state.selectedId) || state.items[0];
+  return state.items.find((i) => i.id === state.selectedId) || state.items[0];
 }
 
-function getFilteredCount(filterKey) {
-  if (filterKey === 'ALL') return state.items.length;
-  if (filterKey === 'ACTIONABLE') return state.items.filter(i => i.decision.is_actionable).length;
-  if (filterKey === 'OCR') return state.items.filter(i => i.ocr_applied).length;
-  if (filterKey === 'HIGH_URGENCY') return state.items.filter(i => i.decision.urgency_score >= 8).length;
-  if (filterKey === 'HITL') return state.items.filter(i => i.routing.route === 'HUMAN_IN_THE_LOOP').length;
+function getActiveEvent(item) {
+  if (!item?.events || item.events.length === 0) return null;
+  const idx = Math.min(state.selectedEventIdx, item.events.length - 1);
+  return item.events[idx];
+}
+
+function formatDateLabel(dateStr) {
+  if (!dateStr) return '15 Jan';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return '15 Jan';
+  const diffDays = Math.round((DEMO_REF_DATE - d) / (1000 * 60 * 60 * 24));
+  if (diffDays === 0) return 'Jan 15';
+  if (diffDays > 0 && diffDays <= 7) return `Jan ${15 - diffDays}`;
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function getSenderDomain(sender) {
+  if (!sender) return 'unknown';
+  return sender.includes('@') ? sender.split('@')[1].replace(/[>\s]/g, '') : sender;
+}
+
+function formatEventLabel(evType) {
+  const map = {
+    Cash_Dividend: 'Cash Dividend',
+    Stock_Dividend: 'Stock / Scrip',
+    Merger_Acquisition: 'M&A / Tender',
+    Ticker_Change: 'Split / Change',
+    Spam_Or_Irrelevant: 'Non-CA',
+  };
+  return map[evType] || evType;
+}
+
+function urgencyChip(score) {
+  const tone = score >= 8 ? 'danger' : score >= 5 ? 'warn' : '';
+  return `<span class="chip ${tone}"><span class="dot"></span>U${score}/10</span>`;
+}
+
+function pwdChip(item) {
+  const res = item.password_resolutions && item.password_resolutions[0];
+  if (item.is_credential_only) {
+    return `<span class="chip accent">${icon('shield', 'icon icon-sm')}Credential · Redacted</span>`;
+  }
+  if (!res) return '';
+  if (res.status === 'UNLOCKED') {
+    const src = res.source === 'VAULT' ? 'Vault' : 'Email';
+    return `<span class="chip ok">${icon('unlock', 'icon icon-sm')}Unlocked · ${src}</span>`;
+  }
+  return `<span class="chip warn">${icon('lock', 'icon icon-sm')}Pending Password</span>`;
+}
+
+function countByFilter(key) {
+  if (key === 'ALL') return state.items.filter((i) => !i.is_credential_only).length;
+  if (key === 'HIGH_URGENCY') return state.items.filter((i) => !i.is_credential_only && i.decision.urgency_score >= 8).length;
+  if (key === 'ENCRYPTED') return state.items.filter((i) => i.has_encrypted_attachment).length;
+  if (key === 'MULTI_EVENT') return state.items.filter((i) => i.is_multi_event).length;
+  if (key === 'HITL') return state.items.filter((i) => ['HUMAN_IN_THE_LOOP', 'PENDING_PASSWORD'].includes(i.routing.route)).length;
+  if (key === 'CREDENTIALS') return state.items.filter((i) => i.is_credential_only).length;
   return 0;
 }
 
-function getUrgencyBadge(score) {
-  if (score >= 8) {
-    return `<span class="badge-urgency high">🔴 Urgency ${score}/10</span>`;
-  }
-  if (score >= 5) {
-    return `<span class="badge-urgency med">🟡 Urgency ${score}/10</span>`;
-  }
-  return `<span class="badge-urgency low">🔵 Urgency ${score}/10</span>`;
-}
-
-function formatEventTypeTitle(item) {
-  const typeMap = {
-    Cash_Dividend: 'Cash Dividend',
-    Stock_Dividend: 'Stock Dividend',
-    Merger_Acquisition: 'Tender Offer / M&A',
-    Ticker_Change: 'Ticker Change',
-    Spam_Or_Irrelevant: 'Non-CA Notification',
-  };
-  const eventName = typeMap[item.decision.event_type] || item.decision.event_type;
-
-  let company = 'Enterprise Corp';
-  if (item.subject.includes('ABC Corp')) company = 'ABC Corp';
-  else if (item.subject.includes('Quantum Dynamics')) company = 'Quantum Dynamics Corp';
-  else if (item.subject.includes('Novo Nordisk')) company = 'Novo Nordisk A/S';
-  else if (item.subject.includes('Alpha Energy')) company = 'Alpha Energy Corp';
-  else if (item.subject.includes('Nexus Microdevices')) company = 'Nexus Microdevices';
-  else if (item.subject.includes('Apex Global')) company = 'Apex Global';
-  else if (item.subject.includes('Northern Trust')) company = 'Custodian Break';
-  else if (item.subject.includes('Titan Technologies')) company = 'Titan Technologies';
-  else if (item.subject.includes('Pacific Mining')) company = 'Pacific Mining Corp';
-  else if (item.subject.includes('Apex Renewables')) company = 'Apex Renewables PLC';
-  else if (item.subject.includes('Atlas Global')) company = 'Atlas Global PLC';
-  else if (item.subject.includes('TotalEnergies')) company = 'TotalEnergies SE';
-
-  return { eventName, company };
-}
-
-function getEventIcon(eventType) {
-  const icons = {
-    Cash_Dividend: '💰',
-    Stock_Dividend: '📈',
-    Merger_Acquisition: '🤝',
-    Ticker_Change: '🔄',
-    Spam_Or_Irrelevant: '🚫',
-  };
-  return icons[eventType] || '📋';
-}
-
-function getRouteIcon(route) {
-  return route === 'GEMINI_CLIENT_NOTICE' ? '✉️' : '🧑‍💼';
-}
-
-function getRelativeTime(dateStr) {
-  if (!dateStr) return 'No date';
-  try {
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffMs = now - d;
-    const diffH = Math.floor(diffMs / (1000 * 60 * 60));
-    if (diffH < 1) return 'Just now';
-    if (diffH < 24) return `${diffH}h ago`;
-    const diffD = Math.floor(diffH / 24);
-    if (diffD < 7) return `${diffD}d ago`;
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  } catch {
-    return dateStr;
-  }
-}
-
-function getEventTypeProbabilities(item) {
-  if (item.decision.event_type_probabilities) {
-    return item.decision.event_type_probabilities;
-  }
-  const selected = item.decision.event_type;
-  const conf = item.decision.event_type_confidence || 0.92;
-  const rem = Math.max(0.01, (1.0 - conf) / 4);
-  const types = ['Cash_Dividend', 'Stock_Dividend', 'Merger_Acquisition', 'Ticker_Change', 'Spam_Or_Irrelevant'];
-  const probs = {};
-  types.forEach((t) => {
-    probs[t] = t === selected ? conf : rem;
-  });
-  return probs;
-}
-
-function getQuestionActions(item) {
-  const evType = item.decision.event_type;
-  const isAct = item.decision.is_actionable;
-  const urg = item.decision.urgency_score;
-  const route = item.routing.route;
-
-  // Question 1 Action
-  let q1Decision = `Classified as ${evType.replace(/_/g, ' ')}`;
-  let q1Action = 'Identified event terms and loaded asset servicing rules.';
-  if (evType === 'Merger_Acquisition') {
-    q1Action = 'Initiated corporate reorganization protocol; identified offer consideration (cash vs shares) and target CUSIP/ISIN.';
-  } else if (evType === 'Cash_Dividend') {
-    q1Action = 'Validated ex-date, record date, and withholding tax rate schedule for automated custody ledger posting.';
-  } else if (evType === 'Stock_Dividend') {
-    q1Action = 'Processed scrip / subscription terms and calculated share entitlement ratio.';
-  } else if (evType === 'Ticker_Change') {
-    q1Action = 'Queued Security Master ISIN/CUSIP update and ledger position reclassification.';
-  } else if (evType === 'Spam_Or_Irrelevant') {
-    q1Action = 'Classified as non-actionable external solicitation; routed to archive.';
-  }
-
-  // Question 2 Action
-  let q2Decision = isAct
-    ? `Action Required (${(item.decision.is_actionable_probability * 100).toFixed(1)}% > 50%)`
-    : `Informational Only (${(item.decision.is_actionable_probability * 100).toFixed(1)}% <= 50%)`;
-  let q2Action = isAct
-    ? (route === 'GEMINI_CLIENT_NOTICE'
-        ? 'Routed to Stage 4 Router -> Gemini AI drafted structured client notice with election options and deadline.'
-        : 'Routed to Stage 4 Router -> Human-in-the-Loop desk for manual review and exception resolution.')
-    : 'Routed to Stage 4 Router -> Bypassed client election dispatch; scheduled for automatic ledger entitlement booking.';
-
-  // Question 3 Action
-  let q3Decision = urg >= 8
-    ? `Critical / High Urgency (${urg}/10)`
-    : urg >= 5
-    ? `Medium Urgency (${urg}/10)`
-    : `Routine / Low Urgency (${urg}/10)`;
-  let q3Action = urg >= 8
-    ? 'High Urgency shifted notice to the TOP of the Operational Queue (Priority Rank #1); immediate cutoff alert dispatched.'
-    : urg >= 5
-    ? 'Standard urgency assigned; notice placed in prioritized operational queue.'
-    : 'Routine notice scheduled for standard batch custody reconciliation.';
-
-  return {
-    q1: { decision: q1Decision, action: q1Action },
-    q2: { decision: q2Decision, action: q2Action },
-    q3: { decision: q3Decision, action: q3Action },
-  };
-}
-
 /* =========================================================================
-   RENDER
+   RENDER SHELL
    ========================================================================= */
 function render() {
   const app = document.getElementById('app');
   if (!app) return;
-
   const current = getSelectedItem();
 
-  // Sort queue by urgency descending
-  let sortedItems = [...state.items].sort((a, b) => b.decision.urgency_score - a.decision.urgency_score);
+  let list = [...state.items].sort((a, b) => {
+    if (a.is_credential_only !== b.is_credential_only) return a.is_credential_only ? 1 : -1;
+    return b.decision.urgency_score - a.decision.urgency_score;
+  });
 
-  // Search filter
   if (state.searchQuery.trim()) {
     const q = state.searchQuery.toLowerCase();
-    sortedItems = sortedItems.filter(
-      (item) => item.subject.toLowerCase().includes(q) || item.body.toLowerCase().includes(q)
-    );
+    list = list.filter((i) => i.subject.toLowerCase().includes(q) || i.sender.toLowerCase().includes(q) || i.body.toLowerCase().includes(q));
   }
 
-  // Pill filter
-  const filteredItems = sortedItems.filter((item) => {
-    if (state.filter === 'ACTIONABLE') return item.decision.is_actionable;
-    if (state.filter === 'OCR') return item.ocr_applied;
-    if (state.filter === 'HIGH_URGENCY') return item.decision.urgency_score >= 8;
-    if (state.filter === 'HITL') return item.routing.route === 'HUMAN_IN_THE_LOOP';
+  const filtered = list.filter((i) => {
+    if (state.filter === 'ALL') return !i.is_credential_only;
+    if (state.filter === 'HIGH_URGENCY') return !i.is_credential_only && i.decision.urgency_score >= 8;
+    if (state.filter === 'ENCRYPTED') return i.has_encrypted_attachment;
+    if (state.filter === 'MULTI_EVENT') return i.is_multi_event;
+    if (state.filter === 'HITL') return ['HUMAN_IN_THE_LOOP', 'PENDING_PASSWORD'].includes(i.routing.route);
+    if (state.filter === 'CREDENTIALS') return i.is_credential_only;
     return true;
   });
 
-  const themeIcon = state.theme === 'dark' ? '☀️' : '🌙';
-  const themeLabel = state.theme === 'dark' ? 'Light' : 'Dark';
+  const headerTitle =
+    state.activeTab === 'detail'
+      ? 'Inspection'
+      : state.activeTab === 'pipeline'
+      ? 'Architecture Flow'
+      : state.activeTab === 'reports'
+      ? 'Analytics'
+      : 'Corporate Actions <span>/ Jev AI</span>';
 
   app.innerHTML = `
-    <!-- App Top Bar -->
     <header class="app-header">
       <div class="brand-row">
         ${
           state.activeTab === 'detail'
-            ? `<button id="header-back-btn" class="btn-back" aria-label="Go back">←</button>`
-            : `<span class="brand-bolt">⚡</span>`
+            ? `<button id="back-btn" class="icon-btn" aria-label="Back">${icon('back')}</button>`
+            : `<span class="brand-mark">${icon('bolt', 'icon icon-sm')}</span>`
         }
-        <h1 class="brand-title">
-          ${
-            state.activeTab === 'detail'
-              ? 'Inspection Detail'
-              : state.activeTab === 'pipeline'
-              ? 'Jev AI Architecture'
-              : 'Jev AI <span>Corporate Actions</span>'
-          }
-        </h1>
+        <h1 class="brand-title">${headerTitle}</h1>
       </div>
       <div class="header-actions">
-        <button class="theme-toggle-btn" id="theme-toggle-btn" aria-label="Switch to ${themeLabel} theme" title="Switch to ${themeLabel} theme">
-          ${themeIcon}
+        <button id="theme-btn" class="icon-btn" aria-label="Toggle theme">
+          ${icon(state.theme === 'dark' ? 'sun' : 'moon')}
         </button>
-        <button class="header-action-btn" id="refresh-action-btn" title="Refresh" aria-label="Refresh">
-          ${state.activeTab === 'detail' ? '🔔' : '🔄'}
+        <button id="refresh-btn" class="icon-btn" aria-label="Refresh">
+          ${icon('refresh')}
         </button>
       </div>
     </header>
 
-    <!-- Main Dynamic Screen Content -->
     <main>
       ${
         state.activeTab === 'queue'
-          ? renderQueueTab(filteredItems)
+          ? renderQueueTab(filtered)
           : state.activeTab === 'detail'
           ? renderDetailTab(current)
           : state.activeTab === 'pipeline'
@@ -297,23 +234,18 @@ function render() {
       }
     </main>
 
-    <!-- Bottom Navigation Bar -->
     <nav class="bottom-nav" role="tablist">
-      <button class="bottom-nav-item ${state.activeTab === 'queue' ? 'active' : ''}" data-tab="queue" role="tab" aria-selected="${state.activeTab === 'queue'}">
-        <span class="nav-icon">☰</span>
-        <span>Queue</span>
+      <button class="nav-btn ${state.activeTab === 'queue' ? 'active' : ''}" data-tab="queue">
+        ${icon('inbox')}<span>Queue</span>
       </button>
-      <button class="bottom-nav-item ${state.activeTab === 'detail' ? 'active' : ''}" data-tab="detail" role="tab" aria-selected="${state.activeTab === 'detail'}">
-        <span class="nav-icon">🔍</span>
-        <span>Inspection</span>
+      <button class="nav-btn ${state.activeTab === 'detail' ? 'active' : ''}" data-tab="detail">
+        ${icon('fileText')}<span>Inspect</span>
       </button>
-      <button class="bottom-nav-item ${state.activeTab === 'pipeline' ? 'active' : ''}" data-tab="pipeline" role="tab" aria-selected="${state.activeTab === 'pipeline'}">
-        <span class="nav-icon">⚙️</span>
-        <span>4-Stage Flow</span>
+      <button class="nav-btn ${state.activeTab === 'pipeline' ? 'active' : ''}" data-tab="pipeline">
+        ${icon('layers')}<span>Pipeline</span>
       </button>
-      <button class="bottom-nav-item ${state.activeTab === 'reports' ? 'active' : ''}" data-tab="reports" role="tab" aria-selected="${state.activeTab === 'reports'}">
-        <span class="nav-icon">📊</span>
-        <span>Reports</span>
+      <button class="nav-btn ${state.activeTab === 'reports' ? 'active' : ''}" data-tab="reports">
+        ${icon('barChart')}<span>Reports</span>
       </button>
     </nav>
   `;
@@ -322,712 +254,390 @@ function render() {
 }
 
 /* =========================================================================
-   TAB 1: PRIORITY QUEUE VIEW
+   TAB 1: QUEUE
    ========================================================================= */
 function renderQueueTab(items) {
-  const emptyState = items.length === 0
-    ? `
-      <div class="empty-state">
-        <div class="empty-state-icon">🔍</div>
-        <div class="empty-state-title">No matching notices</div>
-        <div class="empty-state-desc">Try adjusting your search or filter criteria to see corporate action notifications.</div>
-      </div>
-    `
-    : '';
-
   return `
-    <!-- Search Bar & Filter -->
-    <div class="search-filter-row">
-      <div class="search-input-wrap">
-        <span class="search-icon">🔍</span>
-        <input
-          type="text"
-          id="queue-search"
-          class="search-input"
-          placeholder="Search corporate notices..."
-          value="${state.searchQuery}"
-          autocomplete="off"
-          autocorrect="off"
-          spellcheck="false"
-        />
+    <div class="status-strip">
+      <span class="chip ok"><span class="dot"></span>Vault · 4 keys</span>
+      <span class="chip"><span class="dot"></span>Ref · 15 Jan 2027</span>
+      <span class="chip"><span class="dot"></span>Jev · System One</span>
+    </div>
+
+    <div class="search-row">
+      <div class="search-wrap">
+        ${icon('search', 'icon icon-sm')}
+        <input id="queue-search" class="search-input" type="text" placeholder="Search notices, issuers, ISIN..." value="${escapeHtml(state.searchQuery)}" />
       </div>
-      <button class="filter-trigger-btn" id="filter-btn-toggle" aria-label="Quick filter toggle">
-        <span>⚡</span> Filters
-      </button>
     </div>
 
-    <!-- Filter Pills Bar -->
-    <div class="pills-container" role="tablist">
-      <button class="filter-pill ${state.filter === 'ALL' ? 'active' : ''}" data-filter="ALL" role="tab">All (${getFilteredCount('ALL')})</button>
-      <button class="filter-pill ${state.filter === 'HIGH_URGENCY' ? 'active' : ''}" data-filter="HIGH_URGENCY" role="tab">🔴 Urgent (${getFilteredCount('HIGH_URGENCY')})</button>
-      <button class="filter-pill ${state.filter === 'ACTIONABLE' ? 'active' : ''}" data-filter="ACTIONABLE" role="tab">⚡ Actionable (${getFilteredCount('ACTIONABLE')})</button>
-      <button class="filter-pill ${state.filter === 'OCR' ? 'active' : ''}" data-filter="OCR" role="tab">👁️ OCR (${getFilteredCount('OCR')})</button>
-      <button class="filter-pill ${state.filter === 'HITL' ? 'active' : ''}" data-filter="HITL" role="tab">🧑‍💼 HITL (${getFilteredCount('HITL')})</button>
-    </div>
-
-    <!-- Corporate Actions Cards -->
-    <div class="queue-cards-list">
-      ${items
-        .map((item, index) => {
-          const { eventName, company } = formatEventTypeTitle(item);
-          const isSelected = state.selectedId === item.id;
-          const eventIcon = getEventIcon(item.decision.event_type);
-          const routeIcon = getRouteIcon(item.routing.route);
-          return `
-            <div class="queue-card ${isSelected ? 'selected' : ''}" data-id="${item.id}">
-              <div class="card-top">
-                <div class="card-num-title">
-                  <span class="card-index">${index + 1}</span>
-                  <div>
-                    <h3 class="card-title">${eventIcon} ${eventName} — ${company}</h3>
-                    <div class="meta-row">${getRelativeTime(item.date)} · ${item.sender.split('@')[1] || item.sender}</div>
-                  </div>
-                </div>
-                ${getUrgencyBadge(item.decision.urgency_score)}
-              </div>
-
-              <div class="tag-row">
-                <span class="ocr-tag">
-                  ✦ ${
-                    item.ocr_applied
-                      ? 'Gemini OCR: Proxy Flattened'
-                      : 'Raw Text Envelope (No OCR)'
-                  }
-                </span>
-                <span style="color: var(--text-dim); font-size: 12px;">${routeIcon}</span>
-              </div>
-
-              <div class="card-footer-row">
-                <div>
-                  <span style="color: var(--text-muted);">Event:</span>
-                  <strong class="text-secondary" style="margin-left: 4px;">${item.decision.event_type.replace('_', ' ')}</strong>
-                </div>
-                <button class="btn-action-primary queue-inspect-btn" data-id="${item.id}">
-                  ${item.routing.route === 'GEMINI_CLIENT_NOTICE' ? 'View Action' : 'Inspect'}
-                </button>
-              </div>
-            </div>
-          `;
-        })
+    <div class="filter-bar">
+      ${[
+        ['ALL', 'All'],
+        ['HIGH_URGENCY', 'Urgent'],
+        ['ENCRYPTED', 'Encrypted'],
+        ['MULTI_EVENT', 'Multi-Event'],
+        ['HITL', 'HITL / Hold'],
+        ['CREDENTIALS', 'Credentials'],
+      ]
+        .map(
+          ([k, label]) =>
+            `<button class="filter-pill ${state.filter === k ? 'active' : ''}" data-filter="${k}">${label} (${countByFilter(k)})</button>`
+        )
         .join('')}
     </div>
-    ${emptyState}
+
+    <div class="card-list">
+      ${
+        items.length === 0
+          ? `<div class="empty-state">No notices match this filter.</div>`
+          : items
+              .map((item, idx) => {
+                const selected = item.id === state.selectedId;
+                const routeLabel =
+                  item.routing.route === 'GEMINI_CLIENT_NOTICE'
+                    ? 'Client Notice'
+                    : item.routing.route === 'PENDING_PASSWORD'
+                    ? 'Pending Password'
+                    : item.routing.route === 'CREDENTIAL_ONLY'
+                    ? 'Indexed Secret'
+                    : 'HITL Review';
+                return `
+                  <div class="card ${selected ? 'selected' : ''}" data-id="${escapeHtml(item.id)}">
+                    <div class="card-header">
+                      <div class="card-title-wrap">
+                        <div class="card-title">
+                          <span class="card-rank">${String(idx + 1).padStart(2, '0')}</span>${escapeHtml(item.subject)}
+                        </div>
+                        <div class="card-meta">${formatDateLabel(item.date)} · ${escapeHtml(getSenderDomain(item.sender))}</div>
+                      </div>
+                      ${item.is_credential_only ? '' : urgencyChip(item.decision.urgency_score)}
+                    </div>
+                    <div class="card-tags">
+                      ${pwdChip(item)}
+                      ${item.is_multi_event ? `<span class="chip accent">${icon('layers', 'icon icon-sm')}${item.event_count} Events</span>` : ''}
+                      ${item.ocr_applied ? `<span class="chip">OCR</span>` : ''}
+                      ${!item.is_credential_only ? `<span class="chip">${escapeHtml(formatEventLabel(item.decision.event_type))}</span>` : ''}
+                    </div>
+                    <div class="card-footer">
+                      <span class="mono">${escapeHtml(routeLabel)}</span>
+                      <span class="card-action">Inspect ${icon('chevronRight', 'icon icon-sm')}</span>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+      }
+    </div>
   `;
 }
 
 /* =========================================================================
-   TAB 2: INSPECTION DETAIL & GENERATED NOTICE
+   TAB 2: INSPECTION DETAIL
    ========================================================================= */
 function renderDetailTab(item) {
-  if (!item) return `
-    <div class="empty-state">
-      <div class="empty-state-icon">📋</div>
-      <div class="empty-state-title">No notice selected</div>
-      <div class="empty-state-desc">Select a corporate action from the Queue tab to inspect its details.</div>
-    </div>
-  `;
-
-  const { eventName, company } = formatEventTypeTitle(item);
-  const actionablePct = Math.round(item.decision.is_actionable_probability * 100);
-  const ocrPct = Math.round(item.gate.ocr_probability * 100);
-  const urgency = item.decision.urgency_score;
-  const eventIcon = getEventIcon(item.decision.event_type);
+  if (!item) return `<div class="empty-state">Select a message from the Queue tab.</div>`;
+  const activeEv = getActiveEvent(item);
+  const decision = activeEv ? activeEv.core_decision : item.decision;
+  const route = activeEv ? activeEv.route : item.routing.route;
+  const clientNotice = activeEv ? activeEv.client_notice : item.routing.client_notice;
+  const hitlItem = activeEv ? activeEv.hitl_item : item.routing.hitl_item;
+  const pwdRes = item.password_resolutions || [];
 
   return `
-    <!-- Corporate Action Header Card -->
-    <div class="detail-header-card">
-      <div class="detail-type-row">
-        <div>
-          <div class="detail-ca-label">Corporate Action Event</div>
-          <h2 class="detail-ca-name">${eventIcon} ${eventName}</h2>
-          <div class="detail-company">${company}</div>
-        </div>
-        <div style="background: rgba(6, 182, 212, 0.15); border: 1px solid rgba(6, 182, 212, 0.3); padding: 8px 12px; border-radius: 12px; font-size: 18px;">
-          📊
-        </div>
-      </div>
+    <div class="section-card">
+      <div class="eyebrow">${escapeHtml(item.id)}</div>
+      <h2 class="detail-heading">${escapeHtml(item.subject)}</h2>
+      <div class="detail-sub">${escapeHtml(item.sender)} · ${formatDateLabel(item.date)}</div>
 
-      <div class="detail-grid-3">
+      <div class="kv-grid">
         <div>
-          <div class="detail-stat-label">Source / Sender</div>
-          <div class="detail-stat-val" style="word-break: break-all; font-size: 11px;">${item.sender.split('@')[1] || item.sender}</div>
+          <div class="kv-label">Route</div>
+          <div class="kv-val">${route === 'GEMINI_CLIENT_NOTICE' ? 'Client Notice' : route === 'PENDING_PASSWORD' ? 'Pending Pwd' : route === 'CREDENTIAL_ONLY' ? 'Indexed' : 'HITL'}</div>
         </div>
         <div>
-          <div class="detail-stat-label">Event Status</div>
-          <div class="detail-stat-val text-blue">${item.decision.is_actionable ? '⚡ Action Required' : 'ℹ️ Informational'}</div>
+          <div class="kv-label">Urgency</div>
+          <div class="kv-val mono">${decision.urgency_score} / 10</div>
         </div>
         <div>
-          <div class="detail-stat-label">Cutoff Timeline</div>
-          <div class="detail-stat-val text-red">${urgency >= 8 ? 'Within 48h' : urgency >= 5 ? 'Within 1 week' : '2+ weeks'}</div>
+          <div class="kv-label">Events</div>
+          <div class="kv-val mono">${item.is_credential_only ? '0' : item.event_count}</div>
         </div>
       </div>
     </div>
 
-    <!-- Jev AI Decision Metrics -->
-    <div class="decision-metrics-card">
-      <div class="metrics-header">Jev AI Decision Metrics</div>
-
-      <div class="metrics-visual-row">
-        <div class="actionable-left">
-          <span class="actionable-label">Is Actionable Decision (Noul)</span>
-          <div class="actionable-pct-badge">
-            <span class="actionable-pct">${actionablePct}%</span>
-            <span class="badge-actionable-pill">${item.decision.is_actionable ? 'ACTIONABLE' : 'INFORMATIONAL'}</span>
+    ${
+      pwdRes.length > 0
+        ? `
+      <div class="section-card">
+        <div class="eyebrow">Stage 2 · Security &amp; Password Resolution</div>
+        ${pwdRes
+          .map(
+            (pr) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+            <span class="mono" style="font-size:12px;font-weight:500;">${escapeHtml(pr.attachment_filename)}</span>
+            <span class="chip ${pr.status === 'UNLOCKED' ? 'ok' : 'warn'}">${escapeHtml(pr.status)} · ${escapeHtml(pr.source)}</span>
           </div>
-        </div>
+          <div class="detail-sub mono">Ref: ${escapeHtml(pr.source_ref || 'none')} · Secret: ${escapeHtml(pr.masked_secret_preview || 'missing')}</div>
+          <div class="detail-sub" style="margin-top:4px;">${escapeHtml(pr.reasoning)}</div>
+        `
+          )
+          .join('')}
+      </div>`
+        : ''
+    }
 
-        <!-- Urgency Gauge -->
-        <div class="urgency-gauge">
-          <span class="urgency-gauge-num">${urgency}</span>
-          <span class="urgency-gauge-max">/10 Urgency</span>
-        </div>
-      </div>
+    ${
+      item.is_multi_event && item.events
+        ? `
+      <div class="eyebrow" style="margin: 4px 0 6px 2px;">Isolated Events (${item.event_count})</div>
+      <div class="event-switcher">
+        ${item.events
+          .map((ev, idx) => {
+            const shortEv =
+              ev.core_decision.event_type === 'Merger_Acquisition'
+                ? 'Tender'
+                : ev.core_decision.event_type === 'Cash_Dividend'
+                ? 'Cash Div'
+                : ev.core_decision.event_type === 'Stock_Dividend'
+                ? 'Scrip'
+                : 'Event';
+            return `<button class="filter-pill ${state.selectedEventIdx === idx ? 'active' : ''}" data-evidx="${idx}">
+                ${ev.segment.event_index}/${ev.segment.total_events} · ${shortEv} (U${ev.core_decision.urgency_score})
+              </button>`;
+          })
+          .join('')}
+      </div>`
+        : ''
+    }
 
-      <!-- Ingestion Gate Progress Bar -->
-      <div class="gate-progress-wrap">
-        <div class="gate-progress-header">
-          <span>Ingestion Gate OCR Probability:</span>
-          <strong>${ocrPct}%</strong>
-        </div>
-        <div class="gate-progress-bar-bg">
-          <div class="gate-progress-bar-fill" style="width: ${ocrPct}%;"></div>
-        </div>
-      </div>
+    <div class="seg-tabs">
+      <button class="seg-btn ${state.detailSubTab === 'draft' ? 'active' : ''}" data-subtab="draft">Action</button>
+      <button class="seg-btn ${state.detailSubTab === 'decisions' ? 'active' : ''}" data-subtab="decisions">Jev Decisions</button>
+      <button class="seg-btn ${state.detailSubTab === 'audit' ? 'active' : ''}" data-subtab="audit">Audit Trail</button>
     </div>
 
-    <!-- 🏛️ 3 Architecture Questions Answered by Jev AI -->
-    ${renderThreeQuestionsSection(item)}
-
-    <!-- Sub-tabs -->
-    <div class="detail-subtabs" role="tablist">
-      <button class="subtab-btn ${state.detailSubTab === 'draft' ? 'active' : ''}" data-subtab="draft" role="tab">Draft Notice</button>
-      <button class="subtab-btn ${state.detailSubTab === 'details' ? 'active' : ''}" data-subtab="details" role="tab">Raw Matrix</button>
-      <button class="subtab-btn ${state.detailSubTab === 'timeline' ? 'active' : ''}" data-subtab="timeline" role="tab">Audit Trail</button>
-    </div>
-
-    <!-- Tab Content -->
     ${
       state.detailSubTab === 'draft'
-        ? renderDraftNoticeSection(item)
-        : state.detailSubTab === 'details'
-        ? renderRawMatrixSection(item)
-        : renderAuditTimelineSection(item)
+        ? renderActionPanel(item, clientNotice, hitlItem, route)
+        : state.detailSubTab === 'decisions'
+        ? renderDecisionsPanel(decision, item.gate)
+        : renderAuditPanel(item)
     }
   `;
 }
 
-function renderThreeQuestionsSection(item) {
-  const evProbs = getEventTypeProbabilities(item);
-  const selectedEv = item.decision.event_type;
-  const isAct = item.decision.is_actionable;
-  const actProb = item.decision.is_actionable_probability;
-  const urgScore = item.decision.urgency_score;
-  const qa = getQuestionActions(item);
-
-  const evTypes = [
-    { key: 'Merger_Acquisition', label: 'M&A / Tender Offer', icon: '🤝', desc: 'Voluntary tender offer, takeover bid, or restructuring reorganization' },
-    { key: 'Cash_Dividend', label: 'Cash Dividend', icon: '💰', desc: 'Mandatory cash dividend distribution declaration & payment' },
-    { key: 'Stock_Dividend', label: 'Stock Dividend', icon: '📈', desc: 'Scrip dividend, bonus shares, or voluntary rights subscription' },
-    { key: 'Ticker_Change', label: 'Ticker Change', icon: '🔄', desc: 'Security ticker / ISIN reclassification, split, or spin-off' },
-    { key: 'Spam_Or_Irrelevant', label: 'Spam / Irrelevant', icon: '🚫', desc: 'Unsolicited promotional sales pitch or non-corporate notice' },
-  ];
-
-  return `
-    <div class="ca-questions-container">
-      <div class="ca-questions-header">
-        <div class="ca-questions-badge">🏛️ Corporate Actions Architecture</div>
-        <h3 class="ca-questions-title">3 Architecture Questions Answered by Jev AI</h3>
-        <p class="ca-questions-subtitle">TypeSafe AI System One consumed the normalized context and produced typed, calibrated decisions with full probability distributions in ~60ms.</p>
-      </div>
-
-      <!-- Question 1: CA Event Type (Choice) -->
-      <div class="question-card">
-        <div class="question-card-top">
-          <div class="question-meta">
-            <span class="q-num-tag">Question 1</span>
-            <span class="primitive-tag choice">Choice Primitive</span>
-          </div>
-          <span class="q-latency-tag">⚡ ${item.decision.latency_ms || 60} ms</span>
-        </div>
-        <h4 class="question-text">"Which corporate action event type applies to this notice?"</h4>
-        
-        <div class="question-options-label">Available Options (5 Choices) & AI Selection:</div>
-        <div class="choice-options-grid">
-          ${evTypes
-            .map((t) => {
-              const isSelected = t.key === selectedEv;
-              const prob = (evProbs[t.key] || (isSelected ? item.decision.event_type_confidence : 0.02)) * 100;
-              return `
-                <div class="choice-opt-box ${isSelected ? 'selected' : ''}">
-                  <div class="choice-opt-row">
-                    <span class="choice-opt-name">${t.icon} ${t.label}</span>
-                    ${isSelected ? '<span class="badge-selected-ai">✓ Selected with AI</span>' : ''}
-                  </div>
-                  <div class="choice-opt-desc">${t.desc}</div>
-                  <div class="choice-opt-score-row">
-                    <div class="opt-score-bar-bg">
-                      <div class="opt-score-bar-fill ${isSelected ? 'active' : ''}" style="width: ${prob}%;"></div>
-                    </div>
-                    <strong class="opt-score-val ${isSelected ? 'text-cyan' : ''}">${prob.toFixed(1)}%</strong>
-                  </div>
-                </div>
-              `;
-            })
-            .join('')}
-        </div>
-
-        <div class="action-taken-box">
-          <div class="action-box-title">🎯 Decision & Action Taken:</div>
-          <div class="action-box-text"><strong>${qa.q1.decision}</strong>: ${qa.q1.action}</div>
-        </div>
-      </div>
-
-      <!-- Question 2: Is Actionable? (Noul) -->
-      <div class="question-card">
-        <div class="question-card-top">
-          <div class="question-meta">
-            <span class="q-num-tag">Question 2</span>
-            <span class="primitive-tag noul">Noul Primitive (Calibrated)</span>
-          </div>
-          <span class="q-latency-tag">⚡ Calibrated Probability</span>
-        </div>
-        <h4 class="question-text">"Does our operations desk need to respond, submit an election, or alert clients?"</h4>
-
-        <div class="question-options-label">Available Options (Binary Noul) & AI Selection:</div>
-        <div class="noul-options-row">
-          <!-- True Option -->
-          <div class="noul-opt-box ${isAct ? 'selected' : ''}">
-            <div class="noul-opt-top">
-              <span class="noul-opt-title">⚡ True (Action Required)</span>
-              ${isAct ? '<span class="badge-selected-ai">✓ Selected with AI</span>' : ''}
-            </div>
-            <div class="noul-opt-desc">Desk must solicit clients or submit election before cutoff</div>
-            <div class="noul-opt-pct ${isAct ? 'text-green' : ''}">${(actProb * 100).toFixed(1)}%</div>
-          </div>
-
-          <!-- False Option -->
-          <div class="noul-opt-box ${!isAct ? 'selected' : ''}">
-            <div class="noul-opt-top">
-              <span class="noul-opt-title">ℹ️ False (Informational Only)</span>
-              ${!isAct ? '<span class="badge-selected-ai">✓ Selected with AI</span>' : ''}
-            </div>
-            <div class="noul-opt-desc">Informational FYI update; no client response required</div>
-            <div class="noul-opt-pct ${!isAct ? 'text-blue' : ''}">${((1.0 - actProb) * 100).toFixed(1)}%</div>
-          </div>
-        </div>
-
-        <div class="action-taken-box">
-          <div class="action-box-title">🎯 Decision & Action Taken:</div>
-          <div class="action-box-text"><strong>${qa.q2.decision}</strong>: ${qa.q2.action}</div>
-        </div>
-      </div>
-
-      <!-- Question 3: Urgency Score (Score 1-10) -->
-      <div class="question-card">
-        <div class="question-card-top">
-          <div class="question-meta">
-            <span class="q-num-tag">Question 3</span>
-            <span class="primitive-tag score">Score Primitive (Scale 1–10)</span>
-          </div>
-          <span class="q-latency-tag">⚡ Scale 1-10</span>
-        </div>
-        <h4 class="question-text">"Scale 1-10 of how critical the timeline is (10 = deadline within 48 hours)?"</h4>
-
-        <div class="question-options-label">Available Options (Rubric Tiers 1 to 10) & AI Selection:</div>
-        <div class="rubric-chips-list">
-          ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-            .map((s) => {
-              const isSelected = s === urgScore;
-              return `
-                <div class="rubric-chip ${isSelected ? 'selected' : ''} ${s >= 8 ? 'critical' : s >= 5 ? 'medium' : ''}">
-                  <span class="rubric-chip-num">${s}</span>
-                  ${isSelected ? '<span class="rubric-ai-dot">AI</span>' : ''}
-                </div>
-              `;
-            })
-            .join('')}
-        </div>
-        <div class="rubric-selected-detail">
-          <strong>Selected Level ${urgScore} / 10:</strong> ${
-            urgScore >= 8
-              ? 'Critical cutoff deadline within 24–48 hours (Immediate Desk Dispatch)'
-              : urgScore >= 5
-              ? 'Medium urgency notice with 5–9 days response window'
-              : 'Routine / Non-actionable corporate action timeline (>14 days)'
-          }
-        </div>
-
-        <div class="action-taken-box">
-          <div class="action-box-title">🎯 Decision & Action Taken:</div>
-          <div class="action-box-text"><strong>${qa.q3.decision}</strong>: ${qa.q3.action}</div>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderDraftNoticeSection(item) {
-  if (item.routing.client_notice) {
-    const notice = item.routing.client_notice;
+function renderActionPanel(item, notice, hitl, route) {
+  if (route === 'CREDENTIAL_ONLY') {
     return `
-      <div class="notice-draft-card">
-        <div class="notice-draft-header">
-          <span class="notice-draft-title">Generated Client Notice</span>
-          <span class="ai-tag">✦ Gemini Vision AI</span>
-        </div>
-
-        <div class="notice-draft-subject">${notice.subject}</div>
-        <p class="notice-draft-desc">
-          ${notice.event_summary || 'Please review the election terms below and designate your election instructions prior to the designated deadline.'}
+      <div class="section-card">
+        <div class="eyebrow">Credential Index</div>
+        <div class="detail-heading">Companion Password Stored (Redacted)</div>
+        <p class="detail-sub" style="line-height:1.5;margin-top:4px;">
+          This email carries a passcode for a separately transmitted encrypted document.
+          Its secret value is redacted from Jev AI prompts, Gemini OCR, logs, and this UI.
         </p>
-
-        <!-- Election Options -->
-        <div class="election-options-list">
-          <div style="font-size: 11px; text-transform: uppercase; color: var(--text-dim); font-weight: 700; margin-bottom: 8px;">
-            Election Choices:
-          </div>
-          ${(notice.election_options || [
-            'Option 1: Cash Option (Full Cash Payout)',
-            'Option 2: Stock Alternative (Share Reinvestment)',
-            'Option 3: Default / Take No Action'
-          ])
-            .map((opt, i) => `
-              <label class="election-option-item">
-                <input
-                  type="radio"
-                  name="election-choice"
-                  value="${i}"
-                  ${state.selectedElectionOption === i ? 'checked' : ''}
-                />
-                <span>${opt.replace(/^- /, '')}</span>
-              </label>
-            `)
-            .join('')}
-        </div>
-
-        <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 14px;">
-          <strong class="text-secondary">Deadline for Election:</strong>
-          <span class="text-red">${notice.deadline || 'Within 48h of notice'}</span>
-        </div>
-
-        <button class="btn-process-election" id="submit-election-btn">
-          Process Election
-        </button>
+        <div class="pre-box" style="margin-top:10px;">${escapeHtml(item.body)}</div>
       </div>
     `;
   }
-
-  // HITL Exception fallback card
-  if (item.routing.hitl_item) {
-    const hitl = item.routing.hitl_item;
+  if (notice) {
     return `
-      <div class="notice-draft-card" style="border-color: rgba(245, 158, 11, 0.5);">
-        <div class="notice-draft-header">
-          <span class="notice-draft-title" style="color: var(--amber-bright);">⚠️ Human-in-the-Loop Desk Required</span>
-          <span class="badge-urgency med">Risk: ${hitl.risk_level}</span>
-        </div>
-        <div class="notice-draft-subject" style="color: var(--amber-bright);">${hitl.reason}</div>
-        <p class="notice-draft-desc">${hitl.suggested_action}</p>
-        <button class="btn-process-election" style="background: linear-gradient(135deg, #78350f, #d97706); border-color: #f59e0b;" id="submit-election-btn">
-          Resolve Exception
-        </button>
+      <div class="section-card">
+        <div class="eyebrow">Stage 6 · Draft Client Notice</div>
+        <div class="detail-heading" style="font-size:14px;">${escapeHtml(notice.subject)}</div>
+        <div class="detail-sub mono" style="margin-bottom:10px;">Cutoff: ${escapeHtml(notice.deadline)}</div>
+        ${(notice.election_options || [])
+          .map(
+            (opt, i) => `
+          <label class="radio-item">
+            <input type="radio" name="election-choice" value="${i}" ${state.selectedElectionOption === i ? 'checked' : ''} />
+            <span>${escapeHtml(opt)}</span>
+          </label>`
+          )
+          .join('')}
+        <button class="btn-primary" id="submit-election-btn">Record Election Instruction</button>
       </div>
     `;
   }
-
-  return `
-    <div class="notice-draft-card">
-      <div class="empty-state" style="padding: 24px 0;">
-        <div class="empty-state-icon">ℹ️</div>
-        <div class="empty-state-title">Informational Event</div>
-        <div class="empty-state-desc">No client election is required for this corporate action. This notice will be auto-archived.</div>
+  if (hitl) {
+    const tone = hitl.risk_level === 'CRITICAL' ? 'danger' : 'warn';
+    return `
+      <div class="section-card">
+        <div class="eyebrow">Stage 6 · Exception / Review</div>
+        <span class="chip ${tone}" style="margin-bottom:8px;"><span class="dot"></span>${escapeHtml(hitl.risk_level)} · ${escapeHtml(hitl.queue_id)}</span>
+        <div class="detail-heading" style="font-size:14px;">${escapeHtml(hitl.reason)}</div>
+        <p class="detail-sub" style="margin-top:6px;line-height:1.5;">${escapeHtml(hitl.clarification_needed)}</p>
+        <p class="detail-sub" style="margin-top:6px;color:var(--text);"><strong>Next:</strong> ${escapeHtml(hitl.suggested_action)}</p>
+        <button class="btn-primary" id="submit-election-btn">Acknowledge &amp; Assign</button>
       </div>
-    </div>
-  `;
+    `;
+  }
+  return `<div class="section-card"><div class="detail-sub">No election action required.</div></div>`;
 }
 
-function renderRawMatrixSection(item) {
-  return `
-    <div class="notice-draft-card">
-      <div class="notice-draft-header">
-        <span class="notice-draft-title">Normalized Text Envelope</span>
-        <span class="ocr-tag">${item.ocr_applied ? '👁️ OCR Applied' : '📄 Raw Text'}</span>
-      </div>
-      <pre style="background: var(--bg-overlay); border: 1px solid var(--border-subtle); padding: 12px; border-radius: 10px; font-size: 11px; color: var(--text-secondary); max-height: 300px; overflow-y: auto; white-space: pre-wrap; font-family: 'SF Mono', Menlo, monospace;">${item.normalized_preview || item.body}</pre>
-    </div>
-  `;
-}
-
-function renderAuditTimelineSection(item) {
-  const gateMs = item.gate.latency_ms || 40.5;
-  const ocrMs = item.ocr_applied ? 320 : 0;
-  const decisionMs = item.decision.latency_ms || 60.5;
-  const totalMs = item.total_latency_ms || Math.round(gateMs + ocrMs + decisionMs);
-  const evProbs = getEventTypeProbabilities(item);
-  const qa = getQuestionActions(item);
-  const isAct = item.decision.is_actionable;
-  const actProb = item.decision.is_actionable_probability;
-  const urgScore = item.decision.urgency_score;
-  const route = item.routing.route;
-
-  const evTypes = [
-    { key: 'Merger_Acquisition', label: 'M&A / Tender Offer' },
-    { key: 'Cash_Dividend', label: 'Cash Dividend' },
-    { key: 'Stock_Dividend', label: 'Stock Dividend' },
-    { key: 'Ticker_Change', label: 'Ticker Change' },
-    { key: 'Spam_Or_Irrelevant', label: 'Spam / Irrelevant' },
+function renderDecisionsPanel(dec, gate) {
+  const evProbs = dec.event_type_probabilities || {};
+  const labels = [
+    ['Merger_Acquisition', 'M&A / Tender Offer'],
+    ['Cash_Dividend', 'Cash Dividend'],
+    ['Stock_Dividend', 'Stock / Scrip Dividend'],
+    ['Ticker_Change', 'Split / Ticker Change'],
+    ['Spam_Or_Irrelevant', 'Spam / Irrelevant'],
   ];
-
   return `
-    <div class="audit-timeline-container">
-      <div class="ca-questions-header">
-        <div class="ca-questions-badge" style="background: rgba(16, 185, 129, 0.12); color: var(--green-bright); border-color: rgba(16, 185, 129, 0.3);">
-          📜 Chronological Audit Trail
-        </div>
-        <h3 class="ca-questions-title">Execution Audit & Decision Trail</h3>
-        <p class="ca-questions-subtitle">Full end-to-end audit log recording every gate check, the 3 Jev AI questions, evaluated options, AI selections, scores, and router actions.</p>
-      </div>
+    <div class="section-card">
+      <div class="eyebrow">Choice · event_type</div>
+      <div class="detail-heading" style="font-size:14px;margin-bottom:8px;">${escapeHtml(dec.event_type)} <span class="mono" style="font-weight:400;color:var(--text-muted);">(${(dec.event_type_confidence * 100).toFixed(1)}%)</span></div>
+      ${labels
+        .map(([k, lbl]) => {
+          const pct = ((evProbs[k] ?? 0) * 100).toFixed(1);
+          const sel = k === dec.event_type;
+          return `<div class="option-row ${sel ? 'selected' : ''}"><span class="option-name">${lbl}</span><span class="option-val">${pct}%</span></div>`;
+        })
+        .join('')}
+    </div>
 
-      <!-- Step 1: Ingestion Gate -->
-      <div class="audit-step-card">
-        <div class="audit-step-card-header">
-          <div class="audit-step-num-title">
-            <span class="audit-step-badge">Stage 1</span>
-            <span class="audit-step-title">Ingestion Gate: OCR Check</span>
-          </div>
-          <span class="audit-step-time">⏱️ ${gateMs} ms</span>
-        </div>
-        <div class="audit-step-question">
-          Q: "Are attachments/OCR required?" (Noul: requires_heavy_ocr)
-        </div>
-        <div class="audit-step-options-summary">
-          <div class="audit-opt-row ${item.gate.requires_heavy_ocr ? 'selected' : ''}">
-            <span>• Requires Heavy OCR:</span>
-            <strong class="${item.gate.requires_heavy_ocr ? 'text-green' : ''}">${(item.gate.ocr_probability * 100).toFixed(1)}% ${item.gate.requires_heavy_ocr ? '✓ (AI Selected)' : ''}</strong>
-          </div>
-          <div class="audit-opt-row ${!item.gate.requires_heavy_ocr ? 'selected' : ''}">
-            <span>• Raw Text Envelope:</span>
-            <strong class="${!item.gate.requires_heavy_ocr ? 'text-blue' : ''}">${((1.0 - item.gate.ocr_probability) * 100).toFixed(1)}% ${!item.gate.requires_heavy_ocr ? '✓ (AI Selected)' : ''}</strong>
-          </div>
-        </div>
-        <div class="audit-step-action-callout">
-          <strong>Decision & Action Taken:</strong> ${
-            item.gate.requires_heavy_ocr
-              ? 'Calibrated probability > 0.50 -> Triggered Gemini LLM / Vision OCR to download and flatten PDF proxy.'
-              : 'Calibrated probability <= 0.50 -> Bypassed heavy OCR; created Raw Text Envelope directly from body.'
-          }
-        </div>
+    <div class="section-card">
+      <div class="eyebrow">Noul · is_actionable</div>
+      <div class="metric-row">
+        <span class="metric-big">${Math.round(dec.is_actionable_probability * 100)}%</span>
+        <span class="chip ${dec.is_actionable ? 'ok' : ''}"><span class="dot"></span>${dec.is_actionable ? 'Actionable' : 'Informational'}</span>
       </div>
+      <div class="progress-track"><div class="progress-fill ${dec.is_actionable ? 'ok' : ''}" style="width:${Math.round(dec.is_actionable_probability * 100)}%"></div></div>
+      <div class="detail-sub mono" style="margin-top:8px;">Stage 1 OCR prob: ${(gate.ocr_probability * 100).toFixed(0)}% · Multi-event prob: ${((gate.multiple_events_probability || 0) * 100).toFixed(0)}%</div>
+    </div>
 
-      <!-- Step 2: Normalization / OCR -->
-      <div class="audit-step-card">
-        <div class="audit-step-card-header">
-          <div class="audit-step-num-title">
-            <span class="audit-step-badge" style="background: rgba(147, 51, 234, 0.2); color: #c084fc;">Stage 2</span>
-            <span class="audit-step-title">Envelope Normalization & OCR</span>
-          </div>
-          <span class="audit-step-time">⏱️ ${ocrMs ? ocrMs + ' ms' : '0 ms'}</span>
-        </div>
-        <div class="audit-step-question">
-          Action: Multimodal OCR Flattening & Text Matrix Assembly
-        </div>
-        <div class="audit-step-action-callout" style="border-color: rgba(147, 51, 234, 0.3); background: rgba(147, 51, 234, 0.08);">
-          <strong>Action Taken:</strong> ${
-            item.ocr_applied
-              ? 'Gemini Vision OCR flattened attached proxy PDF tables into normalized text envelope matrix.'
-              : 'Synthesized raw email body directly into envelope matrix without document OCR overhead.'
-          }
-        </div>
+    <div class="section-card">
+      <div class="eyebrow">Score · urgency (1–10)</div>
+      <div class="rubric-row">
+        ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+          .map((n) => `<div class="rubric-cell ${n === dec.urgency_score ? 'active ' + (n >= 8 ? 'high' : '') : ''}">${n}</div>`)
+          .join('')}
       </div>
+      <div class="detail-sub">Level ${dec.urgency_score}/10 — ${dec.urgency_score >= 8 ? 'Critical cutoff within 48h' : dec.urgency_score >= 5 ? 'Standard action window (5–10 days)' : 'Routine processing (>10 days)'}</div>
+    </div>
+  `;
+}
 
-      <!-- Step 3: Jev Question 1 (Event Type Choice) -->
-      <div class="audit-step-card active-stage">
-        <div class="audit-step-card-header">
-          <div class="audit-step-num-title">
-            <span class="audit-step-badge">Stage 3 (Q1)</span>
-            <span class="audit-step-title">Jev AI: CA Event Type (Choice)</span>
+function renderAuditPanel(item) {
+  const steps = item.audit_trail || [];
+  return `
+    <div class="section-card">
+      <div class="eyebrow">6-Stage Execution Log</div>
+      ${steps
+        .map(
+          (s) => `
+        <div class="table-row" style="flex-direction:column;align-items:flex-start;gap:3px;">
+          <div style="display:flex;width:100%;justify-content:space-between;gap:8px;">
+            <strong style="color:var(--text);font-size:12px;">${escapeHtml(s.stage)}</strong>
+            <span class="mono" style="font-size:11px;color:var(--text-muted);">${s.latency_ms} ms</span>
           </div>
-          <span class="audit-step-time">⏱️ ${decisionMs} ms</span>
-        </div>
-        <div class="audit-step-question">
-          Q: "Which corporate action event type applies to this notice?"
-        </div>
-        <div class="audit-step-options-summary">
-          <div style="font-size: 10px; text-transform: uppercase; color: var(--text-dim); font-weight: 700; margin-bottom: 4px;">
-            Available Options & Score Distribution:
-          </div>
-          ${evTypes
-            .map((t) => {
-              const isSelected = t.key === item.decision.event_type;
-              const prob = (evProbs[t.key] || (isSelected ? item.decision.event_type_confidence : 0.02)) * 100;
-              return `
-                <div class="audit-opt-row ${isSelected ? 'selected' : ''}">
-                  <span>• ${t.label}:</span>
-                  <strong class="${isSelected ? 'text-cyan' : ''}">${prob.toFixed(1)}% ${isSelected ? '✓ (AI Selected)' : ''}</strong>
-                </div>
-              `;
-            })
-            .join('')}
-        </div>
-        <div class="audit-step-action-callout">
-          <strong>Decision & Action Taken:</strong> ${qa.q1.decision} (${(item.decision.event_type_confidence * 100).toFixed(1)}% confidence). ${qa.q1.action}
-        </div>
-      </div>
-
-      <!-- Step 4: Jev Question 2 (Is Actionable Noul) -->
-      <div class="audit-step-card active-stage">
-        <div class="audit-step-card-header">
-          <div class="audit-step-num-title">
-            <span class="audit-step-badge">Stage 3 (Q2)</span>
-            <span class="audit-step-title">Jev AI: Is Actionable? (Noul)</span>
-          </div>
-          <span class="audit-step-time">⏱️ Calibrated Noul</span>
-        </div>
-        <div class="audit-step-question">
-          Q: "Does our operations desk need to respond, submit an election, or alert clients?"
-        </div>
-        <div class="audit-step-options-summary">
-          <div class="audit-opt-row ${isAct ? 'selected' : ''}">
-            <span>• True (Action Required):</span>
-            <strong class="${isAct ? 'text-green' : ''}">${(actProb * 100).toFixed(1)}% ${isAct ? '✓ (AI Selected)' : ''}</strong>
-          </div>
-          <div class="audit-opt-row ${!isAct ? 'selected' : ''}">
-            <span>• False (Informational Only):</span>
-            <strong class="${!isAct ? 'text-blue' : ''}">${((1.0 - actProb) * 100).toFixed(1)}% ${!isAct ? '✓ (AI Selected)' : ''}</strong>
-          </div>
-        </div>
-        <div class="audit-step-action-callout">
-          <strong>Decision & Action Taken:</strong> ${qa.q2.decision}. ${qa.q2.action}
-        </div>
-      </div>
-
-      <!-- Step 5: Jev Question 3 (Urgency Score 1-10) -->
-      <div class="audit-step-card active-stage">
-        <div class="audit-step-card-header">
-          <div class="audit-step-num-title">
-            <span class="audit-step-badge">Stage 3 (Q3)</span>
-            <span class="audit-step-title">Jev AI: Urgency Score (Scale 1–10)</span>
-          </div>
-          <span class="audit-step-time">⏱️ Score Rubric</span>
-        </div>
-        <div class="audit-step-question">
-          Q: "Scale 1-10 of how critical the timeline is (10 = cutoff within 48 hours)?"
-        </div>
-        <div class="audit-step-options-summary">
-          <div class="audit-opt-row selected">
-            <span>• Selected Rubric Score:</span>
-            <strong class="text-red">Score ${urgScore} / 10 ✓ (AI Selected)</strong>
-          </div>
-          <div class="audit-opt-row">
-            <span>• Urgency Confidence:</span>
-            <strong class="text-secondary">${(item.decision.urgency_confidence ? (item.decision.urgency_confidence * 100).toFixed(1) : '88.0')}%</strong>
-          </div>
-        </div>
-        <div class="audit-step-action-callout">
-          <strong>Decision & Action Taken:</strong> ${qa.q3.decision}. ${qa.q3.action}
-        </div>
-      </div>
-
-      <!-- Step 6: Router Execution -->
-      <div class="audit-step-card">
-        <div class="audit-step-card-header">
-          <div class="audit-step-num-title">
-            <span class="audit-step-badge" style="background: rgba(245, 158, 11, 0.2); color: var(--amber-bright);">Stage 4</span>
-            <span class="audit-step-title">Router Execution & Dispatch</span>
-          </div>
-          <span class="audit-step-time">🎯 Route Dispatched</span>
-        </div>
-        <div class="audit-step-question">
-          Action: Downstream routing based on Actionability & Risk
-        </div>
-        <div class="audit-step-action-callout" style="border-color: rgba(245, 158, 11, 0.3); background: rgba(245, 158, 11, 0.08);">
-          <strong>Route Selected:</strong> <strong class="${route === 'GEMINI_CLIENT_NOTICE' ? 'text-green' : 'text-amber'}">${route}</strong><br/>
-          ${
-            route === 'GEMINI_CLIENT_NOTICE'
-              ? 'Drafted localized client election notice with structured choices and client deadline.'
-              : `Created Human-in-the-Loop review ticket ${item.routing.hitl_item ? item.routing.hitl_item.queue_id : 'HITL'} for desk specialist confirmation.`
-          }
-        </div>
-      </div>
-
-      <!-- Step 7: SLA Timings Banner -->
-      <div class="audit-sla-banner">
-        <div class="audit-sla-left">
-          <span class="audit-sla-title">✓ Verified End-to-End Audit SLA</span>
-          <span class="audit-sla-desc">Gate (${gateMs}ms) + OCR (${ocrMs}ms) + Core Decisions (${decisionMs}ms)</span>
-        </div>
-        <div class="audit-sla-ms">${totalMs} ms</div>
-      </div>
+          <div style="font-size:11px;color:var(--text-secondary);">${escapeHtml(s.selected_option)} — ${escapeHtml(s.action_taken)}</div>
+        </div>`
+        )
+        .join('')}
+      <div class="detail-sub mono" style="margin-top:8px;">End-to-end: ${item.total_latency_ms} ms</div>
+    </div>
+    <div class="section-card">
+      <div class="eyebrow">Normalized Envelope (Redacted)</div>
+      <div class="pre-box">${escapeHtml(item.normalized_preview || item.body)}</div>
     </div>
   `;
 }
 
 /* =========================================================================
-   TAB 3: 4-STAGE PIPELINE FLOW
+   TAB 3: 6-STAGE ARCHITECTURE FLOW
    ========================================================================= */
 function renderPipelineTab(item) {
+  const pwd = item?.password_resolutions?.[0];
   return `
-    <div class="pipeline-header">
-      <h2 style="font-size: 17px; font-weight: 800; color: var(--blue-accent);">JEV AI: CORPORATE ACTIONS FLOW</h2>
-      <div class="pipeline-subtitle">PROCESS ARCHITECTURE</div>
+    <div class="section-card" style="margin-bottom:12px;">
+      <div class="eyebrow">Architecture Overview</div>
+      <div class="detail-heading">6-Stage Corporate Actions Pipeline</div>
+      <div class="detail-sub" style="word-break:break-word;">Trace for: <strong>${escapeHtml(item?.subject || '—')}</strong></div>
     </div>
 
-    <!-- Stage 1 -->
-    <div class="flow-step-card">
-      <div class="flow-step-top">
-        <span class="flow-step-title">Stage 1: Ingestion Gate</span>
-        <span style="font-size: 16px;">📄</span>
+    <div class="stage-card active">
+      <div class="stage-head">
+        <span class="stage-title">1. Ingestion &amp; Triage Gate</span>
+        <span class="chip">Jev Fan-Out</span>
       </div>
-      <p class="flow-step-desc">Receive incoming notices (email, SWIFT) and evaluate if visual OCR is mandatory.</p>
-      <div class="flow-step-highlight">
-        Noul Check: requires_heavy_ocr (Calibrated Prob: ${(item.gate.ocr_probability * 100).toFixed(1)}%)
-      </div>
-      <div class="flow-step-status">STATUS: ${item.gate.requires_heavy_ocr ? '⚡ OCR Required (Triggered)' : '✅ Raw Envelope (Proceed directly)'}</div>
+      <p class="stage-desc">Single parallel call evaluates OCR need, multi-event digest flag, password delivery email, and external password cues.</p>
+      <div class="stage-meta">OCR ${(item.gate.ocr_probability * 100).toFixed(0)}% · Multi ${((item.gate.multiple_events_probability || 0) * 100).toFixed(0)}% · PwdEmail ${item.gate.is_password_delivery_email ? 'Yes' : 'No'}</div>
     </div>
 
-    <div class="flow-connector-line">↓</div>
+    <div class="stage-connector">${icon('arrowDown', 'icon icon-sm')}</div>
 
-    <!-- Stage 2 -->
-    <div class="flow-step-card purple">
-      <div class="flow-step-top">
-        <span class="flow-step-title">Stage 2: Data Normalization</span>
-        <span style="font-size: 16px;">👁️</span>
+    <div class="stage-card ${item.has_encrypted_attachment ? 'active' : ''}">
+      <div class="stage-head">
+        <span class="stage-title">2. Password Resolution &amp; Decrypt</span>
+        <span class="chip ${pwd ? (pwd.status === 'UNLOCKED' ? 'ok' : 'warn') : ''}">${pwd ? pwd.status : 'Plain'}</span>
       </div>
-      <p class="flow-step-desc">Gemini Vision AI flattens PDFs and complex tables into a normalized corporate action matrix.</p>
-      <div class="flow-step-highlight">
-        Gemini Vision: ${item.ocr_applied ? 'Document Flattened & Tables Extracted' : 'Standard Text Normalized'}
+      <p class="stage-desc">Detects encrypted PDF/ZIP files before OCR. Secrets are redacted from AI prompts, logs, and UI previews.</p>
+      <div class="branch-row">
+        <div class="branch-box"><strong>2a. Companion Email</strong>Code filter + Jev Choice matcher over redacted candidates</div>
+        <div class="branch-box"><strong>2b. Secret Vault</strong>Pre-configured custodian master keys (Azure / HashiCorp)</div>
       </div>
-      <div class="flow-step-status" style="color: #c084fc;">STATUS: Active (${item.ocr_applied ? 'OCR Executed' : 'Direct Envelope'})</div>
+      <div class="stage-meta" style="margin-top:8px;">${pwd ? `${pwd.source} · ${pwd.source_ref || 'none'} · ••••••••` : item.is_credential_only ? 'Indexed companion credential (redacted)' : 'No encrypted attachment detected'}</div>
     </div>
 
-    <div class="flow-connector-line">↓</div>
+    <div class="stage-connector">${icon('arrowDown', 'icon icon-sm')}</div>
 
-    <!-- Stage 3 -->
-    <div class="flow-step-card">
-      <div class="flow-step-top">
-        <span class="flow-step-title">Stage 3: Decision Matrix</span>
-        <span style="font-size: 16px;">⚡</span>
+    <div class="stage-card">
+      <div class="stage-head">
+        <span class="stage-title">3. Conditional Gemini OCR</span>
+        <span class="chip">${item.ocr_applied ? 'OCR Applied' : 'Raw Envelope'}</span>
       </div>
-      <p class="flow-step-desc">TypeSafe AI Jev System One evaluates Event Choice, Actionability, and Urgency 1-10.</p>
-      <div class="flow-step-highlight">
-        CHOICE: ${item.decision.event_type.replace('_', ' ')} | URGENCY: ${item.decision.urgency_score}/10
-      </div>
-      <div class="flow-step-status">STATUS: Calibrated (${(item.decision.is_actionable_probability * 100).toFixed(1)}% Actionable)</div>
+      <p class="stage-desc">Flattens unlocked PDFs/images into normalized text only when Stage 1 signals missing inline terms.</p>
+      <div class="stage-meta">${item.ocr_applied ? 'Gemini Vision OCR flattened unlocked document' : 'Bypassed OCR; used redacted body text'}</div>
     </div>
 
-    <div class="flow-connector-line">↓</div>
+    <div class="stage-connector">${icon('arrowDown', 'icon icon-sm')}</div>
 
-    <!-- Stage 4 -->
-    <div class="flow-step-card purple">
-      <div class="flow-step-top">
-        <span class="flow-step-title">Stage 4: Router Execution</span>
-        <span style="font-size: 16px;">🔀</span>
+    <div class="stage-card ${item.is_multi_event ? 'active' : ''}">
+      <div class="stage-head">
+        <span class="stage-title">4. Multi-Event Segmentation</span>
+        <span class="chip ${item.is_multi_event ? 'accent' : ''}">${item.is_credential_only ? '0' : item.event_count} Event(s)</span>
       </div>
-      <p class="flow-step-desc">Auto-drafts election notices or routes edge cases & breaks to the operations desk.</p>
-      <div class="flow-step-highlight">
-        DESTINATION: ${item.routing.route === 'GEMINI_CLIENT_NOTICE' ? '✉️ Gemini Client Notice (Automated)' : '🧑‍💼 Human-in-the-Loop Desk'}
+      <p class="stage-desc">Splits consolidated digests into isolated event segments so each corporate action gets its own decision and priority.</p>
+      <div class="stage-meta">${item.is_multi_event ? `Isolated ${item.event_count} events from single bulletin` : 'Single event passed directly'}</div>
+    </div>
+
+    <div class="stage-connector">${icon('arrowDown', 'icon icon-sm')}</div>
+
+    <div class="stage-card">
+      <div class="stage-head">
+        <span class="stage-title">5. Per-Event Jev Core Decision</span>
+        <span class="chip">Choice / Noul / Score</span>
       </div>
-      <div class="flow-step-status" style="color: var(--green-bright);">STATUS: ✅ Successfully Routed</div>
+      <p class="stage-desc">Evaluates event type, actionability probability, and 1–10 urgency score independently per segment.</p>
+      <div class="stage-meta">${escapeHtml(item.decision.event_type)} · Actionable ${item.decision.is_actionable ? 'Yes' : 'No'} · Urgency ${item.decision.urgency_score}/10</div>
+    </div>
+
+    <div class="stage-connector">${icon('arrowDown', 'icon icon-sm')}</div>
+
+    <div class="stage-card">
+      <div class="stage-head">
+        <span class="stage-title">6. Router &amp; Urgency Queue</span>
+        <span class="chip ${item.routing.route === 'GEMINI_CLIENT_NOTICE' ? 'ok' : 'warn'}">${item.routing.route}</span>
+      </div>
+      <p class="stage-desc">Ranks each event 10 → 1. Drafts client notices automatically or routes exceptions/missing passwords to HITL.</p>
+      <div class="stage-meta">Destination: ${escapeHtml(item.routing.route)}</div>
+    </div>
+
+    <div class="section-card" style="margin-top:12px;">
+      <div class="eyebrow">Configured Secret Vaults (Metadata Only)</div>
+      ${CONFIGURED_VAULTS.map(
+        (v) => `
+        <div class="vault-item">
+          <div>
+            <div class="vault-key">${v.key}</div>
+            <div class="vault-sub">${v.provider} · Rotated ${v.rotated}</div>
+          </div>
+          <span class="chip ok">Configured</span>
+        </div>`
+      ).join('')}
     </div>
   `;
 }
@@ -1036,64 +646,33 @@ function renderPipelineTab(item) {
    TAB 4: REPORTS
    ========================================================================= */
 function renderReportsTab() {
-  const total = state.items.length;
-  const actionable = state.items.filter((i) => i.decision.is_actionable).length;
-  const ocrCount = state.items.filter((i) => i.ocr_applied).length;
-  const hitlCount = state.items.filter((i) => i.routing.route === 'HUMAN_IN_THE_LOOP').length;
-  const avgGateMs = (state.items.reduce((s, i) => s + (i.gate.latency_ms || 40), 0) / total).toFixed(1);
-  const avgDecisionMs = (state.items.reduce((s, i) => s + (i.decision.latency_ms || 60), 0) / total).toFixed(1);
-  const avgTotalMs = (state.items.reduce((s, i) => s + (i.total_latency_ms || 100), 0) / total).toFixed(1);
+  const nonCred = state.items.filter((i) => !i.is_credential_only);
+  const totalEvents = nonCred.reduce((s, i) => s + (i.event_count || 1), 0);
+  const encrypted = state.items.filter((i) => i.has_encrypted_attachment).length;
+  const unlocked = state.items.filter((i) => i.password_resolutions?.some((p) => p.status === 'UNLOCKED')).length;
+  const pendingPwd = state.items.filter((i) => i.routing.route === 'PENDING_PASSWORD').length;
+  const multi = state.items.filter((i) => i.is_multi_event).length;
+  const actionable = nonCred.filter((i) => i.decision.is_actionable).length;
+  const avgMs = (state.items.reduce((s, i) => s + (i.total_latency_ms || 0), 0) / state.items.length).toFixed(1);
 
   return `
-    <div style="padding: 10px 0;">
-      <h2 style="font-size: 17px; font-weight: 800; color: var(--text-main); margin-bottom: 12px;">📊 Operational Analytics</h2>
-
-      <div class="detail-header-card" style="margin-bottom: 12px;">
-        <div class="detail-ca-label">Processed Batch Summary</div>
-        <div class="report-stat-grid">
-          <div class="report-stat-item">
-            <div class="report-stat-num text-blue">${total}</div>
-            <div class="report-stat-label">Total Notices</div>
-          </div>
-          <div class="report-stat-item">
-            <div class="report-stat-num text-green">${actionable}</div>
-            <div class="report-stat-label">Actionable (${total > 0 ? Math.round((actionable / total) * 100) : 0}%)</div>
-          </div>
-          <div class="report-stat-item">
-            <div class="report-stat-num text-cyan">${ocrCount}</div>
-            <div class="report-stat-label">Gemini OCR Executed</div>
-          </div>
-          <div class="report-stat-item">
-            <div class="report-stat-num text-amber">${hitlCount}</div>
-            <div class="report-stat-label">HITL Exception Escapes</div>
-          </div>
-        </div>
+    <div class="section-card">
+      <div class="eyebrow">Batch Summary · Ref 15 Jan 2027</div>
+      <div class="stat-grid">
+        <div class="stat-tile"><div class="stat-num">${nonCred.length}</div><div class="stat-lbl">Actionable / Info Emails</div></div>
+        <div class="stat-tile"><div class="stat-num">${totalEvents}</div><div class="stat-lbl">Isolated Events Ranked</div></div>
+        <div class="stat-tile"><div class="stat-num">${unlocked}/${encrypted}</div><div class="stat-lbl">Encrypted Unlocked</div></div>
+        <div class="stat-tile"><div class="stat-num">${multi}</div><div class="stat-lbl">Multi-Event Digests</div></div>
       </div>
+    </div>
 
-      <div class="decision-metrics-card">
-        <div class="metrics-header">Average Decision Latencies</div>
-        <div style="font-size: 12px; color: var(--text-secondary); line-height: 2.2;">
-          <div style="display: flex; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid var(--border-subtle);">
-            <span>• Ingestion Gate (Noul):</span>
-            <strong class="text-blue">${avgGateMs} ms</strong>
-          </div>
-          <div style="display: flex; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid var(--border-subtle);">
-            <span>• Core Classification & Urgency:</span>
-            <strong class="text-blue">${avgDecisionMs} ms</strong>
-          </div>
-          <div style="display: flex; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid var(--border-subtle);">
-            <span>• Average End-to-End:</span>
-            <strong class="text-green">${avgTotalMs} ms</strong>
-          </div>
-          <div style="display: flex; justify-content: space-between; padding: 6px 0 0 0;">
-            <span>• Sub-100ms SLA Compliance:</span>
-            <strong class="text-green">100%</strong>
-          </div>
-        </div>
-        <div style="margin-top: 12px;">
-          <span class="status-badge success">✓ All SLAs Met</span>
-        </div>
-      </div>
+    <div class="section-card">
+      <div class="eyebrow">Security &amp; SLA Metrics</div>
+      <div class="table-row"><span>Actionable emails</span><strong class="mono">${actionable}</strong></div>
+      <div class="table-row"><span>Pending password HITL holds</span><strong class="mono">${pendingPwd}</strong></div>
+      <div class="table-row"><span>Redacted credential emails</span><strong class="mono">${state.items.length - nonCred.length}</strong></div>
+      <div class="table-row"><span>Plaintext secrets exposed</span><strong class="mono" style="color:var(--ok);">0</strong></div>
+      <div class="table-row"><span>Average end-to-end latency</span><strong class="mono">${avgMs} ms</strong></div>
     </div>
   `;
 }
@@ -1102,159 +681,93 @@ function renderReportsTab() {
    EVENT BINDINGS
    ========================================================================= */
 function bindEvents() {
-  // Theme toggle
-  const themeBtn = document.getElementById('theme-toggle-btn');
-  if (themeBtn) {
-    themeBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleTheme();
-    });
-  }
+  document.getElementById('theme-btn')?.addEventListener('click', () => {
+    applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+    render();
+  });
 
-  // Bottom Navigation tabs
-  document.querySelectorAll('.bottom-nav-item').forEach((btn) => {
+  document.getElementById('refresh-btn')?.addEventListener('click', () => {
+    showToast('Queue synced (15 Jan 2027)');
+    render();
+  });
+
+  document.getElementById('back-btn')?.addEventListener('click', () => {
+    state.activeTab = 'queue';
+    render();
+  });
+
+  document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
-      const tab = e.currentTarget.getAttribute('data-tab');
-      if (tab) {
-        state.activeTab = tab;
-        render();
-        // Scroll main to top on tab switch
-        const main = document.querySelector('main');
-        if (main) main.scrollTop = 0;
-      }
+      state.activeTab = e.currentTarget.getAttribute('data-tab');
+      render();
+      document.querySelector('main')?.scrollTo(0, 0);
     });
   });
 
-  // Back button in detail view
-  const backBtn = document.getElementById('header-back-btn');
-  if (backBtn) {
-    backBtn.addEventListener('click', () => {
-      state.activeTab = 'queue';
+  document.querySelectorAll('.filter-pill[data-filter]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      state.filter = e.currentTarget.getAttribute('data-filter');
       render();
-    });
-  }
-
-  // Search input — debounced to prevent jank
-  const searchInput = document.getElementById('queue-search');
-  if (searchInput) {
-    let searchTimeout = null;
-    searchInput.addEventListener('input', (e) => {
-      const val = e.target.value;
-      if (searchTimeout) clearTimeout(searchTimeout);
-      searchTimeout = setTimeout(() => {
-        state.searchQuery = val;
-        // Save cursor position
-        const cursorPos = searchInput.selectionStart;
-        render();
-        // Restore focus and cursor
-        const updated = document.getElementById('queue-search');
-        if (updated) {
-          updated.focus();
-          updated.setSelectionRange(cursorPos, cursorPos);
-        }
-      }, 150);
-    });
-  }
-
-  // Filter pills
-  document.querySelectorAll('.filter-pill').forEach((pill) => {
-    pill.addEventListener('click', (e) => {
-      const filter = e.currentTarget.getAttribute('data-filter');
-      if (filter) {
-        state.filter = filter;
-        render();
-      }
     });
   });
 
-  // Filter trigger toggle
-  const filterBtnToggle = document.getElementById('filter-btn-toggle');
-  if (filterBtnToggle) {
-    filterBtnToggle.addEventListener('click', () => {
-      const filters = ['ALL', 'HIGH_URGENCY', 'ACTIONABLE', 'OCR', 'HITL'];
-      const idx = filters.indexOf(state.filter);
-      state.filter = filters[(idx + 1) % filters.length];
-      render();
-    });
-  }
-
-  // Selecting queue cards
-  document.querySelectorAll('.queue-card').forEach((card) => {
+  document.querySelectorAll('.card[data-id]').forEach((card) => {
     card.addEventListener('click', (e) => {
-      const id = e.currentTarget.getAttribute('data-id');
-      if (id) {
-        state.selectedId = id;
-        state.activeTab = 'detail';
-        state.detailSubTab = 'draft'; // Reset to draft tab
-        render();
-        // Scroll to top of detail view
-        const main = document.querySelector('main');
-        if (main) main.scrollTop = 0;
-      }
+      state.selectedId = e.currentTarget.getAttribute('data-id');
+      state.selectedEventIdx = 0;
+      state.detailSubTab = 'draft';
+      state.activeTab = 'detail';
+      render();
+      document.querySelector('main')?.scrollTo(0, 0);
     });
   });
 
-  // Inspect button inside cards
-  document.querySelectorAll('.queue-inspect-btn').forEach((btn) => {
+  document.querySelectorAll('[data-evidx]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const id = e.currentTarget.getAttribute('data-id');
-      if (id) {
-        state.selectedId = id;
-        state.activeTab = 'detail';
-        state.detailSubTab = 'draft';
-        render();
-        const main = document.querySelector('main');
-        if (main) main.scrollTop = 0;
-      }
+      state.selectedEventIdx = parseInt(e.currentTarget.getAttribute('data-evidx'), 10);
+      render();
     });
   });
 
-  // Detail sub-tabs
-  document.querySelectorAll('.subtab-btn').forEach((btn) => {
+  document.querySelectorAll('.seg-btn[data-subtab]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
-      const sub = e.currentTarget.getAttribute('data-subtab');
-      if (sub) {
-        state.detailSubTab = sub;
-        render();
-      }
+      state.detailSubTab = e.currentTarget.getAttribute('data-subtab');
+      render();
     });
   });
 
-  // Radio election selection
-  document.querySelectorAll('input[name="election-choice"]').forEach((radio) => {
-    radio.addEventListener('change', (e) => {
+  document.querySelectorAll('input[name="election-choice"]').forEach((r) => {
+    r.addEventListener('change', (e) => {
       state.selectedElectionOption = parseInt(e.target.value, 10);
     });
   });
 
-  // Process Election Button — uses toast instead of alert()
-  const processBtn = document.getElementById('submit-election-btn');
-  if (processBtn) {
-    processBtn.addEventListener('click', () => {
-      processBtn.textContent = '✓ Election Instructions Submitted';
-      processBtn.classList.add('success');
-      processBtn.disabled = true;
-      processBtn.style.cursor = 'default';
+  document.getElementById('submit-election-btn')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    btn.textContent = 'Recorded';
+    btn.classList.add('success');
+    btn.disabled = true;
+    showToast('Action recorded for operations desk');
+  });
 
-      showToast(
-        'Election Recorded ✓',
-        'Corporate action election instructions have been dispatched to the custody operations desk.',
-        '🎉',
-        4000
-      );
-    });
-  }
-
-  // Refresh button
-  const refreshBtn = document.getElementById('refresh-action-btn');
-  if (refreshBtn) {
-    refreshBtn.addEventListener('click', () => {
-      showToast('Refreshed', 'Queue data has been reloaded.', '🔄', 2000);
-      render();
+  const searchInput = document.getElementById('queue-search');
+  if (searchInput) {
+    let t = null;
+    searchInput.addEventListener('input', (e) => {
+      const val = e.target.value;
+      const pos = e.target.selectionStart;
+      if (t) clearTimeout(t);
+      t = setTimeout(() => {
+        state.searchQuery = val;
+        render();
+        const updated = document.getElementById('queue-search');
+        if (updated) {
+          updated.focus();
+          updated.setSelectionRange(pos, pos);
+        }
+      }, 140);
     });
   }
 }
 
-// Initial render
 render();

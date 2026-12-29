@@ -1,877 +1,841 @@
-"""Streamlit interactive dashboard for Jev AI Email Classification & Corporate Actions Workflow.
+"""Streamlit dashboard for Jev AI Corporate Actions & Email Flow Automation.
 
-Implements the complete 4-stage intelligent pipeline:
-1. JEV AI Ingestion Gate (Noul: requires_heavy_ocr)
-2. Conditional Gemini LLM / Vision OCR (PDF/Image flattening to Normalized Text)
-3. JEV AI Core Decision (Choice: event_type, Noul: is_actionable, Score: urgency 1-10)
-4. Application Router (Urgency priority queue, Gemini Draft Client Notice, Human-in-the-Loop Queue)
+Antigravity-inspired minimalistic UI (light theme default, optional dark mode toggle)
+implementing the 6-stage intelligent pipeline:
+1. Ingestion & Triage Gate (parse, encryption check, Jev speculative fan-out)
+2. Password Resolution & In-Memory Decryption (companion email correlation / configured vault)
+3. Conditional Gemini Vision OCR & Envelope Normalization
+4. Multi-Event Detection & Segmentation
+5. Per-Event Jev Core Decision Fan-Out (Choice, Noul, Score 1-10)
+6. Application Router & Urgency Queue
 """
 
 from __future__ import annotations
 import os
 from pathlib import Path
-import streamlit as st
 import pandas as pd
+import streamlit as st
 
-from src.models import (
-    CorporateActionFlowResult,
-    EmailAttachment,
-    EmailMessage,
-    JevDecisionDetails,
-    ProcessedEmailRecord,
-)
-from src.parser import load_emails_from_directory, parse_raw_text
-from src.jev_client import (
-    JevEmailClassifier,
-    build_ingestion_gate_questions,
-    build_core_decision_questions,
-)
-from src.gemini_service import GeminiService
-from src.flow_orchestrator import CorporateActionsFlowOrchestrator
-from src.workflow_engine import (
-    WorkflowEngine,
-    CORPORATE_ACTIONS_QUEUE_MAP,
-    GENERAL_QUEUE_MAP,
-)
+from src.attachment_security import redact_secrets
 from src.dataset_generator import (
-    generate_corporate_actions_dataset,
-    generate_sample_dataset,
     CORPORATE_ACTIONS_DIR,
     SAMPLE_DIR,
+    generate_corporate_actions_dataset,
+    generate_sample_dataset,
+)
+from src.flow_orchestrator import CorporateActionsFlowOrchestrator
+from src.gemini_service import GeminiService
+from src.jev_client import JevEmailClassifier
+from src.models import CorporateActionFlowResult, EmailAttachment, EmailMessage
+from src.parser import load_emails_from_directory, parse_raw_text
+from src.vault_service import ConfiguredVaultService
+from src.workflow_engine import (
+    CORPORATE_ACTIONS_QUEUE_MAP,
+    GENERAL_QUEUE_MAP,
+    WorkflowEngine,
 )
 
 st.set_page_config(
-    page_title="Jev AI Corporate Actions & Email Automation",
-    page_icon="🏦",
+    page_title="Jev AI — Corporate Actions Flow",
+    page_icon=":material/bolt:",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
+# Load minimalist Antigravity-inspired CSS
+_CSS_PATH = Path(__file__).resolve().parent / "assets" / "streamlit_theme.css"
+if _CSS_PATH.exists():
+    st.markdown(f"<style>{_CSS_PATH.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+
 # --- Sidebar ---
-st.sidebar.title("⚡ Jev AI Control Panel")
-st.sidebar.caption("TypeSafe AI 'System One' Decision Engine & Gemini Vision Flow")
+with st.sidebar:
+    st.markdown("### Jev AI Flow")
+    st.caption("System One decision engine & Gemini Vision")
 
-# Workflow Solution Selection
-st.sidebar.subheader("🎯 Workflow Solution")
-solution_options = [
-    "🏦 Corporate Actions Workflow",
-    "💻 General IT & Support Workflow",
-    "📁 Custom Directory",
-]
-selected_solution = st.sidebar.selectbox(
-    "Active Workflow Solution",
-    solution_options,
-    index=0,
-    help="Select the operational workflow domain and dataset to execute.",
-)
-
-if selected_solution == "🏦 Corporate Actions Workflow":
-    current_dir = CORPORATE_ACTIONS_DIR
-    active_domain = "corporate_actions"
-    domain_label = "Corporate Actions"
-    if not current_dir.exists() or not list(current_dir.glob("*")):
-        generate_corporate_actions_dataset()
-elif selected_solution == "💻 General IT & Support Workflow":
-    current_dir = SAMPLE_DIR
-    active_domain = "general"
-    domain_label = "General IT / Ops"
-    if not current_dir.exists() or not list(current_dir.glob("*")):
-        generate_sample_dataset()
-else:
-    custom_path_str = st.sidebar.text_input(
-        "Folder Path",
-        value=str(CORPORATE_ACTIONS_DIR),
-        help="Provide an absolute or relative path to email folder.",
+    appearance = st.segmented_control(
+        "Appearance",
+        options=["Light", "Dark"],
+        default="Light",
+        key="ui_appearance",
     )
-    current_dir = Path(custom_path_str)
-    domain_choice = st.sidebar.radio(
-        "Domain Schema for Custom Emails",
-        ["Corporate Actions", "General IT / Ops"],
-        index=0,
-    )
-    active_domain = "corporate_actions" if domain_choice == "Corporate Actions" else "general"
-    domain_label = f"Custom ({domain_choice})"
+    if appearance == "Dark":
+        st.markdown(
+            """
+            <style>
+            :root {
+                --ag-bg: #0E0E10;
+                --ag-surface: #161619;
+                --ag-surface-alt: #1E1E22;
+                --ag-border: rgba(255,255,255,0.10);
+                --ag-border-strong: rgba(255,255,255,0.18);
+                --ag-text: #F4F4F5;
+                --ag-text-secondary: #C4C4CC;
+                --ag-text-muted: #9CA3AF;
+            }
+            html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+                background-color: #0E0E10 !important;
+                color: #F4F4F5 !important;
+            }
+            header[data-testid="stHeader"] {
+                background-color: #0E0E10 !important;
+                border-bottom: 1px solid rgba(255,255,255,0.06) !important;
+            }
+            section[data-testid="stSidebar"],
+            section[data-testid="stSidebar"] > div,
+            [data-testid="stSidebarContent"] {
+                background-color: #121215 !important;
+                color: #E4E4E7 !important;
+                border-right: 1px solid rgba(255,255,255,0.08) !important;
+            }
+            section[data-testid="stSidebar"] * {
+                color: #D4D4D8 !important;
+            }
+            section[data-testid="stSidebar"] h3 {
+                color: #F4F4F5 !important;
+            }
+            section[data-testid="stSidebar"] input,
+            section[data-testid="stSidebar"] [data-baseweb="select"] > div {
+                background-color: #1B1B1F !important;
+                border-color: rgba(255,255,255,0.14) !important;
+                color: #F4F4F5 !important;
+            }
+            div[data-testid="stVerticalBlockBorderWrapper"],
+            div[data-testid="stMetric"],
+            div[data-testid="stExpander"],
+            div[data-testid="stExpander"] details,
+            div[data-testid="stExpander"] summary,
+            div[data-testid="stExpanderDetails"] {
+                background-color: #161619 !important;
+                border-color: rgba(255,255,255,0.10) !important;
+                color: #E4E4E7 !important;
+            }
+            div[data-testid="stExpander"] summary:hover {
+                background-color: #1D1D22 !important;
+            }
+            div[data-testid="stExpander"] summary span,
+            div[data-testid="stExpander"] summary p {
+                color: #F4F4F5 !important;
+            }
+            [data-baseweb="select"] > div,
+            [data-baseweb="input"] > div,
+            textarea, input {
+                background-color: #161619 !important;
+                border-color: rgba(255,255,255,0.14) !important;
+                color: #F4F4F5 !important;
+            }
+            h1, h2, h3, h4, .ag-brand, .ag-stage-title, div[data-testid="stMetricValue"] {
+                color: #F4F4F5 !important;
+            }
+            .ag-subtitle, .ag-kv-line, p, label, span, div[data-testid="stCaptionContainer"] {
+                color: #C4C4CC;
+            }
+            .ag-stage-label, div[data-testid="stMetricLabel"] {
+                color: #9CA3AF !important;
+            }
+            .ag-chip, .ag-vault-row {
+                background-color: #161619 !important;
+                border-color: rgba(255,255,255,0.12) !important;
+                color: #C4C4CC !important;
+            }
+            .ag-chip.ok { background-color: rgba(52,211,153,0.14) !important; border-color: rgba(52,211,153,0.32) !important; color: #34D399 !important; }
+            .ag-chip.warn { background-color: rgba(251,191,36,0.14) !important; border-color: rgba(251,191,36,0.32) !important; color: #FBBF24 !important; }
+            .ag-chip.danger { background-color: rgba(248,113,113,0.14) !important; border-color: rgba(248,113,113,0.32) !important; color: #F87171 !important; }
+            .ag-chip.accent { background-color: rgba(110,158,246,0.14) !important; border-color: rgba(110,158,246,0.32) !important; color: #6E9EF6 !important; }
+            .ag-vault-key { color: #F4F4F5 !important; }
+            .ag-vault-meta { color: #9CA3AF !important; }
+            .stTabs [data-baseweb="tab"] { color: #9CA3AF !important; }
+            .stTabs [aria-selected="true"] { color: #F4F4F5 !important; }
+            .stButton > button {
+                background-color: #1E1E22 !important;
+                color: #F4F4F5 !important;
+                border-color: rgba(255,255,255,0.14) !important;
+            }
+            .stButton > button[kind="primary"] {
+                background-color: #F4F4F5 !important;
+                border-color: #F4F4F5 !important;
+                color: #0E0E10 !important;
+            }
+            .ag-table, .ag-table tbody, .ag-table tbody tr {
+                width: 100%; border-collapse: collapse; background: #161619 !important;
+                border: 1px solid rgba(255,255,255,0.10); border-radius: 10px; overflow: hidden;
+            }
+            .ag-table th { background: #1D1D22 !important; color: #A1A1AA !important; border-bottom: 1px solid rgba(255,255,255,0.10) !important; }
+            .ag-table td { background: #161619 !important; color: #E4E4E7 !important; border-bottom: 1px solid rgba(255,255,255,0.06) !important; }
+            .ag-table tbody tr:hover td { background: #1D1D22 !important; }
+            code, section[data-testid="stSidebar"] code {
+                background-color: #222228 !important;
+                color: #E4E4E7 !important;
+                border: 1px solid rgba(255,255,255,0.10) !important;
+            }
+            div[data-testid="stSegmentedControl"] button,
+            button[data-testid^="stBaseButton-segmented_control"],
+            section[data-testid="stSidebar"] button[data-testid^="stBaseButton-segmented_control"] {
+                background-color: #1B1B1F !important;
+                color: #D4D4D8 !important;
+                border-color: rgba(255,255,255,0.14) !important;
+            }
+            div[data-testid="stSegmentedControl"] button[aria-checked="true"],
+            div[data-testid="stSegmentedControl"] button[aria-pressed="true"],
+            button[data-testid="stBaseButton-segmented_controlActive"],
+            section[data-testid="stSidebar"] button[data-testid="stBaseButton-segmented_controlActive"] {
+                background-color: #2B2B33 !important;
+                color: #F4F4F5 !important;
+                border-color: rgba(255,255,255,0.28) !important;
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
 
-# Manage Session State
-current_folder_key = f"{selected_solution}:{str(current_dir)}"
-if "active_folder_key" not in st.session_state or st.session_state.active_folder_key != current_folder_key:
-    st.session_state.active_folder_key = current_folder_key
-    st.session_state.emails = load_emails_from_directory(current_dir)
-    st.session_state.processed_records = {}
-    st.session_state.ca_flow_results = {}
+    st.divider()
+    st.caption("WORKSPACE")
+    solution_options = [
+        "Corporate Actions",
+        "General IT & Support",
+        "Custom Directory",
+    ]
+    selected_solution = st.selectbox("Workflow Solution", solution_options, index=0)
 
-st.sidebar.caption(f"📁 Active Folder: `{current_dir.name}` ({len(st.session_state.emails)} emails)")
+    if selected_solution == "Corporate Actions":
+        current_dir = CORPORATE_ACTIONS_DIR
+        active_domain = "corporate_actions"
+        domain_label = "Corporate Actions"
+        if not current_dir.exists() or not list(current_dir.glob("*")):
+            generate_corporate_actions_dataset()
+    elif selected_solution == "General IT & Support":
+        current_dir = SAMPLE_DIR
+        active_domain = "general"
+        domain_label = "General IT / Ops"
+        if not current_dir.exists() or not list(current_dir.glob("*")):
+            generate_sample_dataset()
+    else:
+        custom_path_str = st.text_input("Folder Path", value=str(CORPORATE_ACTIONS_DIR))
+        current_dir = Path(custom_path_str)
+        domain_choice = st.radio("Domain Schema", ["Corporate Actions", "General IT / Ops"], index=0)
+        active_domain = "corporate_actions" if domain_choice == "Corporate Actions" else "general"
+        domain_label = f"Custom ({domain_choice})"
 
-# API Configuration
-st.sidebar.divider()
-st.sidebar.subheader("🔑 AI Model Credentials")
-
-typesafe_key_input = st.sidebar.text_input(
-    "TypeSafe API Key (Jev AI)",
-    value=os.getenv("TYPESAFE_API_KEY", ""),
-    type="password",
-    help="TYPESAFE_API_KEY for live Jev AI System One. Leave blank for deterministic simulator.",
-)
-
-gemini_key_input = st.sidebar.text_input(
-    "Gemini API Key (OCR & Notices)",
-    value=os.getenv("GEMINI_API_KEY", ""),
-    type="password",
-    help="GEMINI_API_KEY for live Gemini Vision OCR and Notice drafting. Leave blank for simulator.",
-)
-
-execution_mode = st.sidebar.radio(
-    "Execution Mode",
-    ["Auto-detect", "Force Simulator", "Force Live API"],
-    index=0,
-)
-
-force_mock = None
-if execution_mode == "Force Simulator":
-    force_mock = True
-elif execution_mode == "Force Live API":
-    force_mock = False
-
-st.sidebar.divider()
-st.sidebar.subheader("⚙️ Routing Thresholds")
-confidence_threshold = st.sidebar.slider(
-    "Actionable Confidence Threshold",
-    min_value=0.50,
-    max_value=0.95,
-    value=0.70,
-    step=0.05,
-    help="Minimum event classification confidence to route to automated Gemini Client Notice.",
-)
-
-urgency_thresh = st.sidebar.slider(
-    "Urgency Threshold (Noul)",
-    min_value=0.1,
-    max_value=1.0,
-    value=float(os.getenv("URGENCY_THRESHOLD", 0.75)),
-    step=0.05,
-    help="Calibrated probability threshold at which an email triggers an URGENT priority tag.",
-)
-
-col_reload1, col_reload2 = st.sidebar.columns(2)
-with col_reload1:
-    if st.button("🔄 Reload"):
+    current_folder_key = f"{selected_solution}:{str(current_dir)}"
+    if "active_folder_key" not in st.session_state or st.session_state.active_folder_key != current_folder_key:
+        st.session_state.active_folder_key = current_folder_key
         st.session_state.emails = load_emails_from_directory(current_dir)
         st.session_state.processed_records = {}
         st.session_state.ca_flow_results = {}
-        st.sidebar.success("Reloaded!")
-with col_reload2:
-    if st.button("⚡ Regenerate"):
-        if active_domain == "corporate_actions":
-            generate_corporate_actions_dataset(current_dir)
-        else:
-            generate_sample_dataset(current_dir)
-        st.session_state.emails = load_emails_from_directory(current_dir)
-        st.session_state.processed_records = {}
-        st.session_state.ca_flow_results = {}
-        st.sidebar.success("Generated & reloaded!")
 
-# Initialize services
-classifier = JevEmailClassifier(
-    api_key=typesafe_key_input,
-    force_mock=force_mock,
-    domain=active_domain,
-)
-gemini_service = GeminiService(
-    api_key=gemini_key_input,
-    force_mock=force_mock,
-)
+    st.caption(f"Folder: `{current_dir.name}` · {len(st.session_state.emails)} messages · Ref `15 Jan 2027`")
+
+    st.divider()
+    st.caption("CREDENTIALS & MODE")
+    typesafe_key_input = st.text_input(
+        "TypeSafe API Key (Jev)",
+        value=os.getenv("TYPESAFE_API_KEY", ""),
+        type="password",
+        help="Leave blank to run the deterministic simulator.",
+    )
+    gemini_key_input = st.text_input(
+        "Gemini API Key (OCR & Notices)",
+        value=os.getenv("GEMINI_API_KEY", ""),
+        type="password",
+        help="Leave blank to run the simulated Vision OCR & notice drafter.",
+    )
+    execution_mode = st.radio("Execution Mode", ["Auto-detect", "Force Simulator", "Force Live API"], index=0)
+    force_mock = True if execution_mode == "Force Simulator" else (False if execution_mode == "Force Live API" else None)
+
+    st.divider()
+    st.caption("SECRET VAULTS (CONFIGURED · METADATA ONLY)")
+    vault_service = ConfiguredVaultService()
+    for vk in vault_service.list_metadata():
+        st.markdown(
+            f"""<div class="ag-vault-row">
+                <div class="ag-vault-key">{vk.key_id}</div>
+                <div class="ag-vault-meta">{vk.provider} · Rotated {vk.last_rotated} · Configured</div>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+
+    st.divider()
+    st.caption("THRESHOLDS")
+    confidence_threshold = st.slider("Actionable Confidence", 0.50, 0.95, 0.70, 0.05)
+    urgency_thresh = st.slider("Urgency Tag Threshold (Noul)", 0.10, 1.00, float(os.getenv("URGENCY_THRESHOLD", 0.75)), 0.05)
+
+    c_r1, c_r2 = st.columns(2)
+    with c_r1:
+        if st.button("Reload", icon=":material/refresh:", use_container_width=True):
+            st.session_state.emails = load_emails_from_directory(current_dir)
+            st.session_state.processed_records = {}
+            st.session_state.ca_flow_results = {}
+            st.rerun()
+    with c_r2:
+        if st.button("Regenerate", icon=":material/sync:", use_container_width=True):
+            if active_domain == "corporate_actions":
+                generate_corporate_actions_dataset(current_dir)
+            else:
+                generate_sample_dataset(current_dir)
+            st.session_state.emails = load_emails_from_directory(current_dir)
+            st.session_state.processed_records = {}
+            st.session_state.ca_flow_results = {}
+            st.rerun()
+
+# Initialize pipeline services
+classifier = JevEmailClassifier(api_key=typesafe_key_input, force_mock=force_mock, domain=active_domain)
+gemini_service = GeminiService(api_key=gemini_key_input, force_mock=force_mock)
 orchestrator = CorporateActionsFlowOrchestrator(
     jev_classifier=classifier,
     gemini_service=gemini_service,
+    vault_service=vault_service,
     confidence_threshold=confidence_threshold,
 )
-engine = WorkflowEngine(
-    urgency_threshold=urgency_thresh,
-    domain=active_domain,
-)
+engine = WorkflowEngine(urgency_threshold=urgency_thresh, domain=active_domain)
 
-# Header
-st.title("⚡ Jev AI + Gemini: Corporate Actions Intelligent Flow")
+# --- Minimal Header ---
+jev_cls = "ok" if classifier.is_live else ""
+jev_txt = "Jev · Live" if classifier.is_live else "Jev · Sim"
+gem_cls = "ok" if gemini_service.is_live else ""
+gem_txt = "Gemini · Live" if gemini_service.is_live else "Gemini · Sim"
+
 st.markdown(
-    """
-    **Autonomous Asset Servicing Pipeline**: Combines **Jev AI System One** (sub-100ms structured decision primitives: `Choice`, `Noul`, `Score`) 
-    with **Gemini Vision/LLM** (multimodal OCR & structured client notice generation) and **Urgency-Prioritized Routing**.
-    """
+    f"""
+    <div class="ag-header-bar">
+        <div class="ag-brand">Corporate Actions Flow <span class="ag-brand-muted">/ Jev AI</span></div>
+    </div>
+    <div class="ag-subtitle">
+        Six-stage autonomous email triage with encrypted attachment unlocking (cross-email match &amp; configured vault),
+        conditional OCR, multi-event splitting, and calibrated System One decisions.
+    </div>
+    <div class="ag-status-strip">
+        <span class="ag-chip {jev_cls}"><span class="ag-dot"></span>{jev_txt}</span>
+        <span class="ag-chip {gem_cls}"><span class="ag-dot"></span>{gem_txt}</span>
+        <span class="ag-chip ok"><span class="ag-dot"></span>Vault · {len(vault_service.list_metadata())} keys configured</span>
+        <span class="ag-chip"><span class="ag-dot"></span>Demo Date · 15 Jan 2027</span>
+        <span class="ag-chip"><span class="ag-dot"></span>Inbox · {len(st.session_state.emails)} messages</span>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
-jev_badge = "🟢 Live TypeSafe API" if classifier.is_live else "🟡 Jev Simulator (High-Fidelity)"
-gemini_badge = "🟢 Live Gemini API" if gemini_service.is_live else "🟡 Gemini Simulator (Multimodal OCR)"
-st.info(f"**Jev AI Status:** {jev_badge} | **Gemini Status:** {gemini_badge} | **Loaded Emails:** {len(st.session_state.emails)}")
-
-# Main Tabs
 tab_pipeline, tab_inbox, tab_inspector, tab_workflow = st.tabs([
-    "🚀 4-Stage Corporate Actions Pipeline",
-    "📬 Inbox & Email Explorer",
-    "🔬 Jev AI Decision Inspector",
-    "🚦 Operational Desk Board",
+    "Pipeline",
+    "Inbox",
+    "Inspector",
+    "Desks",
 ])
 
+
+def _pill(text: str, tone: str = "") -> str:
+    return f'<span class="ag-chip {tone}"><span class="ag-dot"></span>{text}</span>'
+
+
 # ─────────────────────────────────────────────────────────────────────────────
-# TAB 1: 4-STAGE CORPORATE ACTIONS PIPELINE (NEW PRIMARY WORKFLOW)
+# TAB 1: 6-STAGE PIPELINE
 # ─────────────────────────────────────────────────────────────────────────────
 with tab_pipeline:
-    st.subheader("🏦 End-to-End Corporate Action Architecture")
-    
-    with st.expander("🗺️ View Interactive Architecture Diagram & Payloads", expanded=False):
+    with st.expander("Architecture flow & Jev payload contracts", expanded=False):
         st.markdown(
             """
 ```mermaid
 flowchart TD
-    A["Incoming Corporate Action Email"] --> B["JEV AI: Ingestion Gate<br/>- Evaluates Subject, Body & Meta<br/>- Q: Are attachments/OCR required? (Noul)"]
-    
-    B -->|No / Prob <= 0.50| C1["Raw Text Envelope"]
-    B -->|Yes / Prob > 0.50| C2["Gemini LLM / Vision<br/>- Downloads PDF/Img<br/>- Performs OCR<br/>- Flattens to Text"]
-    
-    C2 --> D2["Normalized Text + PDF"]
-    C1 --> E["JEV AI: Core Decision<br/>Evaluates complete text matrix"]
+    A["Incoming Emails Batch / Stream"] --> B["Stage 1: Parse, Detect Encryption & Jev Triage Gate<br/>(Code MIME check + single Jev fan-out call)"]
+    B -->|"Password-only email"| P0["Credential Index<br/>(Secrets redacted in logs/prompts)"]
+    P0 -.->|"Match & unlock"| C2
+    B -->|"Encrypted attachment"| C1["Stage 2: Password Resolution & Decrypt<br/>(Ordered lookup, attempt cap)"]
+    C1 --> C2["2a. Cross-Email Match<br/>(Code filter + Jev Choice matcher)"]
+    C1 --> C3["2b. Configured Vault Lookup<br/>(Azure Key Vault / HashiCorp Vault)"]
+    C2 & C3 -->|"Unlocked in memory"| D1
+    C2 & C3 -->|"Unresolved"| HP["HITL: Pending Password Queue"]
+    B -->|"Unencrypted & OCR needed"| D1["Stage 3: Gemini Vision OCR<br/>& Envelope Normalization"]
+    B -->|"Unencrypted & full text"| D2["Raw Text Envelope"]
+    D1 --> E["Stage 4: Multi-Event Detection<br/>& Segmentation"]
     D2 --> E
-    
-    E --> F1["CA Event Type (Choice)<br/>- Cash Dividend<br/>- M&A / Tender Offer<br/>- Stock Dividend<br/>- Ticker Change<br/>- Spam / Irrelevant"]
-    E --> F2["Is Actionable? (Noul)<br/>- True: Needs reply / election<br/>- False: Informational only"]
-    E --> F3["Urgency Score (Score 1-10)<br/>- 10 = Deadline within 48h<br/>- Shifts to top of queue"]
-    
-    F1 & F2 & F3 --> G["Application Router Code"]
-    
-    G -->|If Actionable & High Conf| H1["Gemini: Draft Client Notice<br/>Generates localized, structured election email"]
-    G -->|If Informational OR Low Conf / High Risk| H2["Human-in-the-Loop Queue<br/>Manual exception handling / clarification with sender"]
+    E -->|"1..N isolated events"| F["Stage 5: Per-Event Jev Core Decision<br/>(Choice, Noul, Score 1-10)"]
+    F --> G["Stage 6: Application Router<br/>& Flattened Urgency Queue"]
+    G -->|"Actionable & High Conf"| H1["Gemini: Draft Client Notice"]
+    G -->|"Info / Low Conf / Break"| H2["HITL: Exceptions Queue"]
 ```
             """
         )
-
-        st.markdown("#### 📦 Payload Contracts to Jev AI")
-        col_p1, col_p2 = st.columns(2)
-        with col_p1:
-            st.markdown("**1. Ingestion Gate Payload to Jev:**")
+        cp1, cp2, cp3 = st.columns(3)
+        with cp1:
+            st.caption("Stage 1 · Triage Fan-Out")
             st.code(
                 """{
-  "context": "From: proxy-alerts@custodian.com\\nSubject: Urgent: Action Required for ABC Corp Merger\\nBody: Please review the attached corporate proxy document for restructuring options.",
+  "state": { "context": "[Redacted Subject + Body + Attachment Meta]" },
   "questions": {
-    "requires_heavy_ocr": {
-      "type": "Noul",
-      "description": "True if the context lacks actionable dates/terms and explicitly points to an attached PDF or image file for full details."
-    }
+    "requires_heavy_ocr": { "type": "noul" },
+    "contains_multiple_events": { "type": "noul" },
+    "event_count_bucket": { "type": "choice", "criteria": ["single", "two", "three_or_more"] },
+    "is_password_delivery_email": { "type": "noul" },
+    "mentions_external_password": { "type": "noul" }
   }
 }""",
                 language="json",
             )
-        with col_p2:
-            st.markdown("**2. Core Decision Payload to Jev:**")
+        with cp2:
+            st.caption("Stage 2a · Companion Password Match")
             st.code(
                 """{
-  "context": "[Email Body + Flattened Attachment Text]",
+  "state": {
+    "target": { "id": "...", "attachment_filename": "abc_corp_merger_proxy.pdf" },
+    "candidates": [{ "id": "ca-abc-merger-pwd-2027", "body_preview": "...[REDACTED_SECRET]..." }]
+  },
   "questions": {
-    "event_type": {
-      "type": "Choice",
-      "choices": ["Cash_Dividend", "Stock_Dividend", "Merger_Acquisition", "Ticker_Change", "Spam_Or_Irrelevant"]
-    },
-    "is_actionable": {
-      "type": "Noul",
-      "description": "True if our operations desk must respond, submit an election, or alert clients. False if it is just an FYI update."
-    },
-    "urgency": {
-      "type": "Score",
-      "description": "Scale 1-10 of how critical the timeline is. A 10 means the deadline is within 48 hours."
-    }
+    "match_password_email": { "type": "choice", "criteria": ["<id>", "no_match"] },
+    "supplies_credential": { "type": "noul" }
+  }
+}""",
+                language="json",
+            )
+        with cp3:
+            st.caption("Stage 5 · Per-Event Core Decision")
+            st.code(
+                """{
+  "state": { "context": "[Isolated Event Segment Text]" },
+  "questions": {
+    "event_type": { "type": "choice", "criteria": ["Cash_Dividend", "Stock_Dividend", "Merger_Acquisition", "Ticker_Change", "Spam_Or_Irrelevant"] },
+    "is_actionable": { "type": "noul" },
+    "urgency": { "type": "score", "criteria": ["1..10 rubric (10 = within 48h)"] }
   }
 }""",
                 language="json",
             )
 
-    st.divider()
-
-    # Interactive Runner Controls
-    st.subheader("⚡ Execute Pipeline")
-    run_col1, run_col2, run_col3 = st.columns([1.5, 1.5, 3])
-
+    # Controls
     if st.session_state.emails:
         email_map_flow = {
-            f"[{e.id}] {e.subject[:50]}... ({e.sender or 'Unknown'})": e
+            f"{'[ENC] ' if e.has_encrypted_attachments else ''}{e.subject[:62]}  ({e.sender.split('@')[-1]})": e
             for e in st.session_state.emails
         }
-        selected_flow_key = st.selectbox(
-            "Select email from inbox to run through pipeline:",
-            list(email_map_flow.keys()),
-            key="flow_email_select",
-        )
-        flow_target_email = email_map_flow[selected_flow_key]
+        sel_col, btn_col1, btn_col2 = st.columns([3.2, 1.1, 1.4])
+        with sel_col:
+            selected_flow_key = st.selectbox(
+                "Message",
+                list(email_map_flow.keys()),
+                label_visibility="collapsed",
+                key="flow_email_select",
+            )
+            flow_target_email = email_map_flow[selected_flow_key]
+        with btn_col1:
+            btn_run_single = st.button("Run selected", type="primary", icon=":material/play_arrow:", use_container_width=True)
+        with btn_col2:
+            btn_run_all = st.button("Run all & rank", icon=":material/bolt:", use_container_width=True)
     else:
         flow_target_email = None
+        btn_run_single = False
+        btn_run_all = False
 
-    with run_col1:
-        btn_run_single = st.button("▶️ Run Single Email", type="primary", use_container_width=True)
-    with run_col2:
-        btn_run_all = st.button("🚀 Run All & Sort By Urgency", use_container_width=True)
-
-    # Custom Email Tester (Pre-populated with user prompt example)
-    with st.expander("🧪 Test with Custom Payload (e.g. ABC Corp Merger Example)", expanded=False):
-        c_from_val = st.text_input("Sender", "proxy-alerts@custodian.com", key="custom_from")
-        c_subj_val = st.text_input("Subject", "Urgent: Action Required for ABC Corp Merger", key="custom_subj")
-        c_body_val = st.text_area(
-            "Body",
-            "Please review the attached corporate proxy document for restructuring options.",
-            height=80,
-            key="custom_body",
-        )
-        c_att_val = st.text_input("Attached Document Filename", "abc_corp_merger_proxy.pdf", key="custom_att")
-        
-        if st.button("⚡ Run Pipeline on Custom Payload"):
-            att_obj = EmailAttachment(filename=c_att_val) if c_att_val else None
+    with st.expander("Test custom payload", expanded=False):
+        c1, c2 = st.columns(2)
+        with c1:
+            c_from = st.text_input("Sender", "proxy-alerts@custodian.com", key="custom_from")
+            c_subj = st.text_input("Subject", "Urgent: Action Required for ABC Corp Merger", key="custom_subj")
+            c_att = st.text_input("Attachment Filename", "abc_corp_merger_proxy.pdf", key="custom_att")
+        with c2:
+            c_body = st.text_area(
+                "Body",
+                "Please review the attached password-protected corporate proxy document for restructuring options. The password will follow in a separate email from proxy-alerts@custodian.com.",
+                height=112,
+                key="custom_body",
+            )
+            c_enc = st.checkbox("Mark attachment as encrypted", value=True, key="custom_enc")
+        if st.button("Run custom payload", icon=":material/science:"):
+            att_obj = (
+                EmailAttachment(
+                    filename=c_att,
+                    is_encrypted=c_enc,
+                    encryption_type="PDF-AES256" if c_enc else None,
+                    decryption_status="PENDING_PASSWORD" if c_enc else "NOT_REQUIRED",
+                )
+                if c_att
+                else None
+            )
             custom_msg = EmailMessage(
                 id="custom-test-payload",
-                sender=c_from_val,
-                subject=c_subj_val,
-                body=c_body_val,
+                sender=c_from,
+                subject=c_subj,
+                body=c_body,
                 attachments=[att_obj] if att_obj else [],
             )
-            flow_res = orchestrator.process_email(custom_msg)
+            flow_res = orchestrator.process_email(custom_msg, candidate_emails=st.session_state.emails)
             st.session_state.ca_flow_results[custom_msg.id] = flow_res
             flow_target_email = custom_msg
-            btn_run_single = True
+            st.success(f"Completed in {flow_res.total_latency_ms} ms")
 
-    # Execution logic
     if btn_run_single and flow_target_email:
-        with st.spinner("Processing through 4-stage pipeline..."):
-            flow_res = orchestrator.process_email(flow_target_email)
-            st.session_state.ca_flow_results[flow_target_email.id] = flow_res
-            st.success(f"Pipeline executed in {flow_res.total_latency_ms} ms!")
+        flow_res = orchestrator.process_email(flow_target_email, candidate_emails=st.session_state.emails)
+        st.session_state.ca_flow_results[flow_target_email.id] = flow_res
+        st.toast(f"Processed in {flow_res.total_latency_ms} ms", icon=":material/check_circle:")
 
     if btn_run_all and st.session_state.emails:
-        with st.spinner(f"Processing all {len(st.session_state.emails)} emails through the pipeline..."):
-            all_results = orchestrator.process_batch(st.session_state.emails)
-            for res in all_results:
-                st.session_state.ca_flow_results[res.email_id] = res
-            st.success(f"Processed {len(all_results)} emails! Sorted queue by Urgency Score.")
+        all_results = orchestrator.process_batch(st.session_state.emails)
+        for r in all_results:
+            st.session_state.ca_flow_results[r.email_id] = r
+        st.toast(f"Processed {len(all_results)} messages", icon=":material/check_circle:")
 
-    # Display Current Single Email Inspection
+    # Selected Email Detailed View
     if flow_target_email and flow_target_email.id in st.session_state.ca_flow_results:
         res: CorporateActionFlowResult = st.session_state.ca_flow_results[flow_target_email.id]
-        
-        st.markdown(f"### 📋 Execution Report: *{res.subject}*")
-        
-        # High Level Metric Cards
-        m_col1, m_col2, m_col3, m_col4 = st.columns(4)
-        m_col1.metric("Stage 1: OCR Required?", "YES (Prob > 0.50)" if res.ingestion_gate.requires_heavy_ocr else "NO (Raw Text)")
-        m_col2.metric("Stage 3: Event Type", res.core_decision.event_type)
-        m_col3.metric("Stage 3: Urgency Score", f"{res.core_decision.urgency_score} / 10", delta="High Urgency" if res.core_decision.urgency_score >= 8 else None)
-        route_label = "Gemini Client Notice" if res.route == "GEMINI_CLIENT_NOTICE" else "Human-in-the-Loop"
-        m_col4.metric("Stage 4: Router Target", route_label)
+        st.divider()
+        st.markdown(f"#### {res.subject}")
+        st.caption(f"From `{res.sender}` · ID `{res.email_id}` · Total latency `{res.total_latency_ms} ms`")
 
-        # 4 Stage Step-by-Step Breakdown
-        s1, s2, s3, s4 = st.columns(4)
+        # High-level KPIs (concise values so nothing truncates)
+        k1, k2, k3, k4 = st.columns(4)
+        if res.password_resolutions:
+            pr0 = res.password_resolutions[0]
+            short_src = "Email" if pr0.source == "COMPANION_EMAIL" else ("Vault" if pr0.source == "VAULT" else "None")
+            pwd_label = f"{'Unlocked' if pr0.status == 'UNLOCKED' else 'Pending'} · {short_src}"
+        elif res.is_credential_only:
+            pwd_label = "Credential Only"
+        else:
+            pwd_label = "Not Encrypted"
 
-        # Stage 1 Card
-        with s1:
+        route_short = {
+            "GEMINI_CLIENT_NOTICE": "Client Notice",
+            "HUMAN_IN_THE_LOOP": "HITL Queue",
+            "PENDING_PASSWORD": "Pending Pwd",
+            "CREDENTIAL_ONLY": "Indexed Secret",
+        }.get(res.route, res.route)
+
+        k1.metric("Security / Password", pwd_label)
+        k2.metric("Events Isolated", f"{res.event_count}" if not res.is_credential_only else "0 (Indexed)")
+        k3.metric("Peak Urgency", f"{res.core_decision.urgency_score} / 10")
+        k4.metric("Primary Route", route_short)
+
+        # 6-Stage Grid (2 rows × 3 columns)
+        r1_c1, r1_c2, r1_c3 = st.columns(3)
+        with r1_c1:
             with st.container(border=True):
-                st.markdown("#### 1️⃣ JEV Ingestion Gate")
-                st.caption("Q: Are attachments/OCR required?")
-                prob = res.ingestion_gate.ocr_probability
-                st.progress(float(prob))
-                st.write(f"**OCR Probability:** `{prob:.1%}`")
-                if res.ingestion_gate.requires_heavy_ocr:
-                    st.warning("⚡ Prob > 0.50: Triggers Gemini OCR")
+                st.markdown('<div class="ag-stage-label">Stage 1 · Triage Gate</div>', unsafe_allow_html=True)
+                st.markdown('<div class="ag-stage-title">Jev Speculative Fan-Out</div>', unsafe_allow_html=True)
+                st.progress(float(res.ingestion_gate.ocr_probability))
+                st.markdown(
+                    f'<div class="ag-kv-line">OCR Prob: <span class="ag-mono">{res.ingestion_gate.ocr_probability:.0%}</span></div>'
+                    f'<div class="ag-kv-line">Multi-Event: <span class="ag-mono">{res.ingestion_gate.multiple_events_probability:.0%}</span> ({res.ingestion_gate.event_count_bucket})</div>'
+                    f'<div class="ag-kv-line">Pwd Delivery: <span class="ag-mono">{res.ingestion_gate.password_delivery_probability:.0%}</span></div>',
+                    unsafe_allow_html=True,
+                )
+        with r1_c2:
+            with st.container(border=True):
+                st.markdown('<div class="ag-stage-label">Stage 2 · Security</div>', unsafe_allow_html=True)
+                st.markdown('<div class="ag-stage-title">Password &amp; Decryption</div>', unsafe_allow_html=True)
+                if res.password_resolutions:
+                    for pr in res.password_resolutions:
+                        tone = "ok" if pr.status == "UNLOCKED" else "warn"
+                        st.markdown(_pill(f"{pr.status} · {pr.source}", tone), unsafe_allow_html=True)
+                        st.markdown(
+                            f'<div class="ag-kv-line" style="margin-top:6px;">File: <span class="ag-mono">{pr.attachment_filename}</span></div>'
+                            f'<div class="ag-kv-line">Ref: <span class="ag-mono">{pr.source_ref or "none"}</span></div>'
+                            f'<div class="ag-kv-line">Secret: <span class="ag-mono">{pr.masked_secret_preview or "missing"}</span></div>',
+                            unsafe_allow_html=True,
+                        )
+                elif res.is_credential_only:
+                    st.markdown(_pill("INDEXED · REDACTED", "accent"), unsafe_allow_html=True)
+                    st.caption("Credential-only notice stored securely with secret masked.")
                 else:
-                    st.info("📄 Prob <= 0.50: Raw Text Envelope")
-                st.caption(f"Reasoning: {res.ingestion_gate.reasoning}")
-                st.caption(f"Gate Latency: {res.ingestion_gate.latency_ms} ms")
-
-        # Stage 2 Card
-        with s2:
+                    st.markdown(_pill("PLAIN ATTACHMENT / BODY", ""), unsafe_allow_html=True)
+                    st.caption("No encryption detected.")
+        with r1_c3:
             with st.container(border=True):
-                st.markdown("#### 2️⃣ Envelope & OCR")
+                st.markdown('<div class="ag-stage-label">Stage 3 · Normalization</div>', unsafe_allow_html=True)
+                st.markdown('<div class="ag-stage-title">Gemini OCR &amp; Envelope</div>', unsafe_allow_html=True)
                 if res.ocr_applied:
-                    st.success("✅ Gemini Vision OCR executed")
-                    st.caption("Extracted and flattened PDF document text into normalized matrix.")
-                    with st.expander("View Flattened OCR"):
-                        st.text(flow_target_email.ocr_extracted_text)
+                    st.markdown(_pill("OCR EXECUTED", "ok"), unsafe_allow_html=True)
+                    with st.expander("View flattened OCR text"):
+                        st.text(redact_secrets(flow_target_email.ocr_extracted_text))
                 else:
-                    st.info("📄 Raw Text Envelope used")
-                    st.caption("Complete corporate action dates present directly in body.")
+                    st.markdown(_pill("RAW ENVELOPE", ""), unsafe_allow_html=True)
+                    st.caption("Used redacted body text directly without OCR.")
 
-        # Stage 3 Card
-        with s3:
+        r2_c1, r2_c2, r2_c3 = st.columns(3)
+        with r2_c1:
             with st.container(border=True):
-                st.markdown("#### 3️⃣ JEV Core Decision")
-                st.write(f"**Event:** `{res.core_decision.event_type}`")
-                st.write(f"**Confidence:** `{res.core_decision.event_type_confidence:.1%}`")
-                is_act_str = "✅ True (Actionable)" if res.core_decision.is_actionable else "ℹ️ False (Informational)"
-                st.write(f"**Is Actionable:** {is_act_str}")
-                st.write(f"**Urgency:** `{res.core_decision.urgency_score}/10`")
-                st.caption(f"Decision Latency: {res.core_decision.latency_ms} ms")
-
-        # Stage 4 Card
-        with s4:
-            with st.container(border=True):
-                st.markdown("#### 4️⃣ Application Router")
-                if res.route == "GEMINI_CLIENT_NOTICE":
-                    st.success("🎯 **Gemini Draft Client Notice**")
-                    st.caption("Actionable event with high confidence. Generated structured election notice.")
+                st.markdown('<div class="ag-stage-label">Stage 4 · Segmentation</div>', unsafe_allow_html=True)
+                st.markdown('<div class="ag-stage-title">Multi-Event Splitter</div>', unsafe_allow_html=True)
+                if res.is_multi_event:
+                    st.markdown(_pill(f"SPLIT · {res.event_count} EVENTS", "accent"), unsafe_allow_html=True)
+                    for ev in res.events:
+                        st.markdown(f'<div class="ag-kv-line">{ev.segment.event_index}. {ev.segment.title[:34]} (<span class="ag-mono">{ev.segment.security_id or "—"}</span>)</div>', unsafe_allow_html=True)
                 else:
-                    st.warning("🧑‍💼 **Human-in-the-Loop Queue**")
-                    st.caption("Informational notice or operational break requiring manual review.")
-
-        # Stage 4 Execution Detail
-        st.divider()
-        if res.route == "GEMINI_CLIENT_NOTICE" and res.client_notice:
-            st.markdown("### ✉️ Gemini: Structured Client Election Notice Draft")
-            st.caption("Automated client advisory ready for Portfolio Managers and Beneficial Owners:")
+                    st.markdown(_pill("SINGLE EVENT", ""), unsafe_allow_html=True)
+                    st.caption("No bulletin splitting required.")
+        with r2_c2:
             with st.container(border=True):
-                st.markdown(f"**Subject:** `{res.client_notice.subject}`")
-                st.markdown(f"**Recipient Role:** `{res.client_notice.recipient_role}`")
-                st.markdown(f"**Critical Client Deadline:** `{res.client_notice.deadline}`")
-                
-                st.markdown("**Election Options Identified:**")
-                for opt in res.client_notice.election_options:
-                    st.markdown(f"- {opt}")
-                
-                with st.expander("📄 View Full Drafted Client Notice Email", expanded=True):
-                    st.text_area("Client Notice Body", res.client_notice.full_email_body, height=280)
-        
-        elif res.route == "HUMAN_IN_THE_LOOP" and res.hitl_item:
-            st.markdown("### 🧑‍💼 Human-in-the-Loop Operational Exception")
+                st.markdown('<div class="ag-stage-label">Stage 5 · Jev Core</div>', unsafe_allow_html=True)
+                st.markdown('<div class="ag-stage-title">Structured Decision</div>', unsafe_allow_html=True)
+                st.markdown(
+                    f'<div class="ag-kv-line">Event: <span class="ag-mono">{res.core_decision.event_type}</span> ({res.core_decision.event_type_confidence:.0%})</div>'
+                    f'<div class="ag-kv-line">Actionable: <span class="ag-mono">{res.core_decision.is_actionable}</span> ({res.core_decision.is_actionable_probability:.0%})</div>'
+                    f'<div class="ag-kv-line">Urgency: <span class="ag-mono">{res.core_decision.urgency_score}/10</span></div>',
+                    unsafe_allow_html=True,
+                )
+        with r2_c3:
             with st.container(border=True):
-                r_badge = {
-                    "CRITICAL": "red",
-                    "HIGH": "orange",
-                    "MEDIUM": "blue",
-                    "LOW": "green",
-                    "INFO": "grey",
-                }.get(res.hitl_item.risk_level, "blue")
-                st.markdown(f":{r_badge}[● **Risk Level: {res.hitl_item.risk_level}**]")
-                st.write(f"**Ticket ID:** `{res.hitl_item.queue_id}`")
-                st.write(f"**Reason for Review:** {res.hitl_item.reason}")
-                st.write(f"**Clarification Needed:** {res.hitl_item.clarification_needed}")
-                st.write(f"**Recommended Operations Action:** `{res.hitl_item.suggested_action}`")
+                st.markdown('<div class="ag-stage-label">Stage 6 · Router</div>', unsafe_allow_html=True)
+                st.markdown('<div class="ag-stage-title">Execution Target</div>', unsafe_allow_html=True)
+                tone = "ok" if res.route == "GEMINI_CLIENT_NOTICE" else ("warn" if res.route in ("PENDING_PASSWORD", "HUMAN_IN_THE_LOOP") else "accent")
+                st.markdown(_pill(res.route, tone), unsafe_allow_html=True)
+                st.caption(
+                    "Drafted election notice ready for client distribution."
+                    if res.route == "GEMINI_CLIENT_NOTICE"
+                    else "Routed for manual desk review or pending password."
+                )
 
-        # ─────────────────────────────────────────────────────────────
-        # INSPECTION DETAILS: 3 Architecture Questions Answered by Jev AI
-        # ─────────────────────────────────────────────────────────────
-        st.divider()
-        st.markdown("### 🔬 Inspection Details: 3 Architecture Questions Answered by Jev AI")
-        st.caption("Referencing the 🏛️ End-to-End Corporate Actions Flow Architecture, Jev AI evaluated 3 core structured decision questions with typed calibrated primitives:")
-
-        q_col1, q_col2, q_col3 = st.columns(3)
-
-        # Question 1: CA Event Type (Choice)
-        with q_col1:
-            with st.container(border=True):
-                st.markdown("#### 1️⃣ CA Event Type")
-                st.caption(f"🏷️ **Primitive:** `Choice` | **Latency:** {res.core_decision.latency_ms:.1f} ms")
-                st.markdown("**Question:** *'Which corporate action event type applies to this notice?'*")
-
-                st.markdown("**Available Options & AI Selection:**")
-                ev_options = [
-                    ("Merger_Acquisition", "M&A / Tender Offer", "Voluntary tender, takeover, or reorganization"),
-                    ("Cash_Dividend", "Cash Dividend", "Mandatory or cash dividend distribution declaration"),
-                    ("Stock_Dividend", "Stock Dividend", "Scrip dividend, bonus shares, rights subscription"),
-                    ("Ticker_Change", "Ticker Change", "Ticker symbol, name, ISIN/CUSIP split, spin-off"),
-                    ("Spam_Or_Irrelevant", "Spam / Irrelevant", "Unsolicited promotional sales or non-CA notice"),
+        # Multi-Event Switcher (or single event detail)
+        if not res.is_credential_only and res.events:
+            st.divider()
+            if res.is_multi_event:
+                st.markdown(f"#### Isolated Events ({res.event_count})")
+                ev_labels = [
+                    f"Event {ev.segment.event_index}/{ev.segment.total_events} · {ev.segment.title[:30]} (U{ev.core_decision.urgency_score})"
+                    for ev in res.events
                 ]
-                ev_probs = res.core_decision.event_type_probabilities
-                for opt_key, opt_label, opt_desc in ev_options:
-                    is_selected = (opt_key == res.core_decision.event_type)
-                    prob_val = ev_probs.get(opt_key, 0.02)
-                    badge = " :green[**✓ SELECTED WITH AI**]" if is_selected else ""
-                    st.markdown(f"- **{opt_label}** (`{prob_val:.1%}`){badge}")
-                    st.caption(f"  {opt_desc}")
+                chosen_ev_label = st.segmented_control(
+                    "Select Event",
+                    options=ev_labels,
+                    default=ev_labels[0],
+                    key=f"ev_sel_{res.email_id}",
+                )
+                chosen_idx = ev_labels.index(chosen_ev_label) if chosen_ev_label in ev_labels else 0
+                active_ev = res.events[chosen_idx]
+            else:
+                active_ev = res.events[0]
 
-                st.markdown("---")
-                st.markdown("**🎯 Decision & Action Taken:**")
-                if res.core_decision.event_type == "Merger_Acquisition":
-                    q1_action = "Initiated corporate reorganization protocol; identified offer consideration (cash vs shares) and target CUSIP/ISIN."
-                elif res.core_decision.event_type == "Cash_Dividend":
-                    q1_action = "Validated ex-date, record date, and withholding tax rate schedule for automated custody ledger posting."
-                elif res.core_decision.event_type == "Stock_Dividend":
-                    q1_action = "Processed scrip / subscription terms and calculated share entitlement ratio."
-                elif res.core_decision.event_type == "Ticker_Change":
-                    q1_action = "Queued Security Master ISIN/CUSIP update and ledger position reclassification."
-                else:
-                    q1_action = "Classified as non-actionable external solicitation; routed to archive."
+            if active_ev.route == "GEMINI_CLIENT_NOTICE" and active_ev.client_notice:
+                with st.container(border=True):
+                    st.markdown(f"**Client Notice Draft — {active_ev.segment.title}**")
+                    st.caption(f"Subject: `{active_ev.client_notice.subject}` · Deadline: `{active_ev.client_notice.deadline}` · Event `{active_ev.core_decision.event_type}` · Urgency `{active_ev.core_decision.urgency_score}/10`")
+                    for opt in active_ev.client_notice.election_options:
+                        st.markdown(f"- {opt}")
+                    with st.expander("Full email body"):
+                        st.text_area("Body", active_ev.client_notice.full_email_body, height=220, label_visibility="collapsed", key=f"draft_{active_ev.segment.segment_id}")
+            elif active_ev.hitl_item:
+                with st.container(border=True):
+                    tone = "danger" if active_ev.hitl_item.risk_level == "CRITICAL" else "warn"
+                    st.markdown(_pill(f"{active_ev.hitl_item.risk_level} · {active_ev.hitl_item.queue_id}", tone), unsafe_allow_html=True)
+                    st.markdown(f"**{active_ev.hitl_item.reason}**")
+                    st.caption(f"Clarification: {active_ev.hitl_item.clarification_needed}")
+                    st.caption(f"Recommended action: {active_ev.hitl_item.suggested_action}")
 
-                st.success(f"**Decision:** `{res.core_decision.event_type}` ({res.core_decision.event_type_confidence:.1%} conf)\n\n**Action Taken:** {q1_action}")
-
-        # Question 2: Is Actionable? (Noul)
-        with q_col2:
-            with st.container(border=True):
-                st.markdown("#### 2️⃣ Is Actionable?")
-                st.caption("⚖️ **Primitive:** `Noul` (Calibrated Prob) | **Threshold:** `50.0%`")
-                st.markdown("**Question:** *'Does operations desk need to respond, submit an election, or alert clients?'*")
-
-                st.markdown("**Available Options & AI Selection:**")
-                is_act = res.core_decision.is_actionable
-                act_prob = res.core_decision.is_actionable_probability
-
-                # Option 1: True
-                t_badge = " :green[**✓ SELECTED WITH AI**]" if is_act else ""
-                st.markdown(f"- **True (Action Required)** (`{act_prob:.1%}`){t_badge}")
-                st.caption("  Operations desk must solicit clients or submit election before cutoff")
-
-                # Option 2: False
-                f_badge = " :blue[**✓ SELECTED WITH AI**]" if not is_act else ""
-                st.markdown(f"- **False (Informational Only)** (`{(1.0 - act_prob):.1%}`){f_badge}")
-                st.caption("  Informational FYI update; no client election or response needed")
-
-                st.progress(float(act_prob))
-                st.markdown("---")
-                st.markdown("**🎯 Decision & Action Taken:**")
-                if is_act:
-                    q2_action = "Calibrated probability > 50% -> Routed to Stage 4 Router to generate structured client election notice via Gemini LLM."
-                else:
-                    q2_action = "Calibrated probability <= 50% -> Bypassed client election dispatch; scheduled for automatic ledger entitlement booking."
-                st.info(f"**Decision:** `is_actionable = {is_act}` ({act_prob:.1%} prob)\n\n**Action Taken:** {q2_action}")
-
-        # Question 3: Urgency Score (Score 1-10)
-        with q_col3:
-            with st.container(border=True):
-                st.markdown("#### 3️⃣ Urgency Score")
-                st.caption("📊 **Primitive:** `Score` (1-10 Rubric) | **Deadline Criticality**")
-                st.markdown("**Question:** *'Scale 1-10 of how critical timeline is (10 = cutoff within 48h)?'*")
-
-                st.markdown("**Available Options & AI Selection (Rubric 1-10):**")
-                urg_score = res.core_decision.urgency_score
-                st.markdown(f"**Selected Score:** :red[**Level {urg_score} / 10**] :green[**✓ SELECTED WITH AI**]")
-                st.caption(f"Confidence: `{res.core_decision.urgency_confidence:.1%}`")
-
-                # Visual rubric tiers summary
-                rubric_tiers = [
-                    (1, 2, "Level 1-2: Non-urgent (>21 days)"),
-                    (3, 4, "Level 3-4: Low (10-20 days)"),
-                    (5, 7, "Level 5-7: Medium (3-9 days)"),
-                    (8, 10, "Level 8-10: Critical (<48-72h)"),
-                ]
-                for lo, hi, lbl in rubric_tiers:
-                    is_in_tier = (lo <= urg_score <= hi)
-                    tier_badge = " 🔥 :red[**ACTIVE TIER**]" if is_in_tier else ""
-                    st.markdown(f"- **{lbl}**{tier_badge}")
-
-                st.markdown("---")
-                st.markdown("**🎯 Decision & Action Taken:**")
-                if urg_score >= 8:
-                    q3_action = f"Score {urg_score}/10 qualifies as CRITICAL (>= 8). High Urgency shifted notice to the TOP of the Operational Queue (Priority Rank #1); urgent deadline alert flagged."
-                elif urg_score >= 5:
-                    q3_action = f"Score {urg_score}/10 assigned. Notice placed in prioritized operational queue with standard 5-7 day SLA."
-                else:
-                    q3_action = f"Score {urg_score}/10 assigned. Routine notice scheduled for standard end-of-day batch reconciliation."
-
-                st.warning(f"**Decision:** `Urgency = {urg_score}/10`\n\n**Action Taken:** {q3_action}")
-
-        # ─────────────────────────────────────────────────────────────
-        # AUDIT TRAIL: Step-by-Step Chronological Audit Trail
-        # ─────────────────────────────────────────────────────────────
-        st.divider()
-        st.markdown("### 📜 End-to-End Corporate Actions Audit Trail")
-        st.caption("Transparent chronological audit record tracking each pipeline gate check, the 3 Jev AI decision questions, evaluated options, AI selections, scores, and router dispatch actions:")
-
+        # Chronological 6-Stage Audit Trail
         if res.audit_trail:
-            for step_item in res.audit_trail:
-                with st.expander(
-                    f"Step {step_item.step}: {step_item.stage} — {step_item.name} ({step_item.latency_ms:.1f} ms)",
-                    expanded=True,
-                ):
-                    at_col1, at_col2 = st.columns([1.2, 1])
-                    with at_col1:
-                        if step_item.question:
-                            st.markdown(f"**Question Evaluated:** *{step_item.question}*")
-                        if step_item.primitive:
-                            st.markdown(f"**Primitive Type:** `{step_item.primitive}`")
-                        st.markdown(f"**Decision Summary:** `{step_item.decision}`")
-                        st.markdown(f"**Selected with AI:** :green[**{step_item.selected_option}**] (Score: `{step_item.selected_score}`)")
-                        st.info(f"**Action Taken:** {step_item.action_taken}")
+            with st.expander("6-stage execution audit trail", expanded=False):
+                audit_rows = [
+                    {
+                        "Stage": s.stage,
+                        "Step": s.name,
+                        "Primitive": s.primitive,
+                        "Selection": s.selected_option,
+                        "Score": s.selected_score,
+                        "Action": s.action_taken,
+                        "ms": s.latency_ms,
+                    }
+                    for s in res.audit_trail
+                ]
+                st.dataframe(pd.DataFrame(audit_rows), hide_index=True, use_container_width=True)
 
-                    with at_col2:
-                        if step_item.options:
-                            st.markdown("**Evaluated Options & Scores:**")
-                            opt_df = []
-                            for o in step_item.options:
-                                is_sel = (o.get("option") == step_item.selected_option or o.get("label") == step_item.selected_option)
-                                opt_df.append({
-                                    "Option": o.get("label", o.get("option", "")),
-                                    "Score / Prob": o.get("score", "N/A"),
-                                    "AI Selection": "✓ Selected" if is_sel else "",
-                                })
-                            st.dataframe(pd.DataFrame(opt_df), hide_index=True, use_container_width=True)
-
-            st.success(f"✓ **Audit SLA Verified**: End-to-end execution completed in **{res.total_latency_ms} ms** (< 150ms corporate actions SLA threshold). All 3 architecture questions answered by Jev AI.")
-
-    # Dynamic Urgency-Sorted Queue
+    # Flattened Multi-Event Priority Queue (themed HTML table so both Light & Dark modes match seamlessly)
     if st.session_state.ca_flow_results:
         st.divider()
-        st.subheader("📊 Dynamic Operational Queue (Sorted by Urgency Score: 10 → 1)")
-        
-        all_sorted = sorted(
-            list(st.session_state.ca_flow_results.values()),
-            key=lambda r: r.core_decision.urgency_score,
-            reverse=True,
+        st.markdown("#### Priority Event Queue")
+        st.caption("Flattened across single and multi-event digests, sorted by urgency (10 to 1). Secrets remain redacted.")
+        results_list = list(st.session_state.ca_flow_results.values())
+        flat_rows = orchestrator.flatten_event_queue(results_list)
+        route_map = {
+            "GEMINI_CLIENT_NOTICE": ("Client Notice", "ok"),
+            "HUMAN_IN_THE_LOOP": ("HITL", "warn"),
+            "PENDING_PASSWORD": ("Pending Pwd", "warn"),
+        }
+        trs = []
+        for rank, row in enumerate(flat_rows, 1):
+            ev_badge = f"{row['event_index']}/{row['total_events']}" if int(row["total_events"]) > 1 else "1/1"
+            short_src = "Email" if row["password_source"] == "COMPANION_EMAIL" else ("Vault" if row["password_source"] == "VAULT" else "—")
+            pwd_col = f"{'Unlocked' if row['password_status'] == 'UNLOCKED' else 'Pending'} · {short_src}" if row["has_encrypted"] else "Plain"
+            u = int(row["urgency_score"])
+            u_tone = "danger" if u >= 8 else ("warn" if u >= 5 else "")
+            r_label, r_tone = route_map.get(str(row["route"]), (str(row["route"]), ""))
+            title_txt = str(row["title"])[:38] + ("..." if len(str(row["title"])) > 38 else "")
+            trs.append(
+                f"<tr>"
+                f"<td class='ag-mono'>{rank}</td>"
+                f"<td>{_pill(f'{u}/10', u_tone)}</td>"
+                f"<td class='ag-mono'>{ev_badge}</td>"
+                f"<td>{title_txt}</td>"
+                f"<td class='ag-mono'>{row['security_id']}</td>"
+                f"<td>{str(row['event_type']).replace('_', ' ')}</td>"
+                f"<td>{pwd_col}</td>"
+                f"<td>{'Yes' if row['ocr_applied'] else 'No'}</td>"
+                f"<td>{_pill(r_label, r_tone)}</td>"
+                f"</tr>"
+            )
+        st.markdown(
+            f"""
+            <div style="overflow-x:auto;">
+              <table class="ag-table">
+                <thead>
+                  <tr>
+                    <th>#</th><th>Urgency</th><th>Evt</th><th>Title</th><th>ISIN / ID</th><th>Type</th><th>Security</th><th>OCR</th><th>Route</th>
+                  </tr>
+                </thead>
+                <tbody>{''.join(trs)}</tbody>
+              </table>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
 
-        q_table = []
-        for rank, r in enumerate(all_sorted, 1):
-            q_table.append({
-                "Rank": f"#{rank}",
-                "Urgency Score": f"{r.core_decision.urgency_score}/10",
-                "Subject": r.subject[:45] + "...",
-                "Event Type": r.core_decision.event_type,
-                "Actionable?": "YES" if r.core_decision.is_actionable else "NO",
-                "OCR Applied?": "⚡ YES (Gemini)" if r.ocr_applied else "NO",
-                "Router Decision": "✉️ Gemini Client Notice" if r.route == "GEMINI_CLIENT_NOTICE" else "🧑‍💼 HITL Queue",
-                "Latency (ms)": f"{r.total_latency_ms} ms",
-            })
-        st.dataframe(pd.DataFrame(q_table), use_container_width=True)
+        cred_items = [r for r in results_list if r.is_credential_only]
+        if cred_items:
+            with st.expander(f"Indexed companion credential emails ({len(cred_items)}) — redacted", expanded=False):
+                cred_df = pd.DataFrame([
+                    {"ID": c.email_id, "Sender": c.sender, "Subject": redact_secrets(c.subject), "Preview": c.normalized_text_preview}
+                    for c in cred_items
+                ])
+                st.dataframe(cred_df, hide_index=True, use_container_width=True)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# TAB 2: INBOX & EMAIL EXPLORER
+# TAB 2: INBOX
 # ─────────────────────────────────────────────────────────────────────────────
 with tab_inbox:
-    col_metrics1, col_metrics2, col_metrics3, col_metrics4 = st.columns(4)
-    processed_count = len(st.session_state.processed_records)
-    escalated_count = sum(
-        1 for r in st.session_state.processed_records.values() if r.workflow.escalate_to_human
-    )
-    col_metrics1.metric("Total Ingested", len(st.session_state.emails))
-    col_metrics2.metric("Processed by Jev", processed_count)
-    col_metrics3.metric("Human Escalations", escalated_count)
-    col_metrics4.metric("Formats", ".eml, .json, .txt")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Total Messages", len(st.session_state.emails))
+    m2.metric("Encrypted Attachments", sum(1 for e in st.session_state.emails if e.has_encrypted_attachments))
+    m3.metric("Processed (Pipeline)", len(st.session_state.ca_flow_results))
+    m4.metric("Formats", ".eml / .json / .txt")
 
     if not st.session_state.emails:
-        st.warning(f"No emails found in `{current_dir}`. Click '⚡ Regenerate' in the sidebar.")
+        st.warning(f"No messages in `{current_dir}`.")
     else:
-        st.subheader("Select or Ingest Emails")
         email_options = {
-            f"[{e.id}] {e.subject[:55]}... ({e.sender or 'Unknown'})": e
+            f"{'[ENC] ' if e.has_encrypted_attachments else ''}{e.subject[:60]} ({e.sender.split('@')[-1]})": e
             for e in st.session_state.emails
         }
+        sel_label = st.selectbox("Select message", list(email_options.keys()), key="inbox_select")
+        current_email = email_options[sel_label]
 
-        selected_label = st.selectbox("Select email to inspect", list(email_options.keys()))
-        current_email = email_options[selected_label]
+        v1, v2 = st.columns([1, 1.2])
+        with v1:
+            with st.container(border=True):
+                st.markdown("**Metadata**")
+                st.markdown(f"- **ID:** `{current_email.id}`")
+                st.markdown(f"- **From:** `{current_email.sender}`")
+                st.markdown(f"- **To:** `{current_email.recipient}`")
+                st.markdown(f"- **Date:** `{current_email.date or 'N/A'}`")
+                if current_email.in_reply_to:
+                    st.markdown(f"- **In-Reply-To:** `{current_email.in_reply_to}`")
+                if current_email.attachments:
+                    for a in current_email.attachments:
+                        enc_note = f" · `{a.encryption_type}` ({a.decryption_status})" if a.is_encrypted else " · Plain"
+                        st.markdown(f"- **Attachment:** `{a.filename}`{enc_note}")
+                with st.expander("Raw headers"):
+                    st.json(current_email.raw_headers)
+        with v2:
+            with st.container(border=True):
+                st.markdown("**Content (secrets redacted)**")
+                st.text_area("Body", redact_secrets(current_email.body), height=260, disabled=True, label_visibility="collapsed")
 
-        col_view1, col_view2 = st.columns([1, 1])
-
-        with col_view1:
-            st.markdown("### 📧 Email Metadata")
-            st.write(f"**ID:** `{current_email.id}`")
-            st.write(f"**Subject:** {current_email.subject}")
-            st.write(f"**From:** `{current_email.sender}`")
-            st.write(f"**To:** `{current_email.recipient}`")
-            st.write(f"**Date:** {current_email.date or 'N/A'}")
-            if current_email.attachments:
-                att_names = ", ".join(a.filename for a in current_email.attachments)
-                st.write(f"**Attachments:** 📎 `{att_names}`")
-            if current_email.source_file:
-                st.caption(f"Source file: `{Path(current_email.source_file).name}`")
-
-            with st.expander("Raw Headers"):
-                st.json(current_email.raw_headers)
-
-        with col_view2:
-            st.markdown("### 📝 Email Content")
-            st.text_area("Body", current_email.body, height=280, disabled=True)
-
-    st.divider()
-    st.subheader("✍️ Compose / Ingest Custom Email")
-    with st.expander("Compose Custom Email"):
-        c_subj = st.text_input("Subject", "Urgent: Action Required for ABC Corp Merger", key="inbox_custom_subj")
-        c_from = st.text_input("Sender", "proxy-alerts@custodian.com", key="inbox_custom_from")
-        c_body = st.text_area("Body", "Please review the attached corporate proxy document for restructuring options.", height=100, key="inbox_custom_body")
-
-        if st.button("➕ Ingest to Inbox"):
-            custom_email = parse_raw_text(f"Subject: {c_subj}\nFrom: {c_from}\n\n{c_body}")
+    with st.expander("Ingest custom message"):
+        c_subj = st.text_input("Subject", "Urgent: Action Required for ABC Corp Merger", key="inb_subj")
+        c_from = st.text_input("Sender", "proxy-alerts@custodian.com", key="inb_from")
+        c_body = st.text_area("Body", "Please review the attached corporate proxy document.", height=90, key="inb_body")
+        if st.button("Add to inbox", icon=":material/add:"):
+            custom_email = parse_raw_text(f"Subject: {c_subj}\nFrom: {c_from}\nDate: Fri, 15 Jan 2027 12:00:00 +0000\n\n{c_body}")
             st.session_state.emails.insert(0, custom_email)
-            st.success("Custom email ingested to inbox!")
             st.rerun()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# TAB 3: JEV AI DECISION INSPECTOR
+# TAB 3: LEGACY DESK INSPECTOR
 # ─────────────────────────────────────────────────────────────────────────────
 with tab_inspector:
-    st.subheader("Run Jev AI 'System One' Decision Engine (Desk Classifier)")
-    st.caption(f"Domain model: **{active_domain}** | Model: `jev-system-one`")
-
-    col_btn1, col_btn2 = st.columns([1, 3])
-    with col_btn1:
-        classify_single = st.button("⚡ Classify Selected Email", type="primary", key="insp_single")
-    with col_btn2:
-        classify_all = st.button("🚀 Batch Classify All Emails", key="insp_all")
+    st.caption(f"System One Desk Classifier · Domain: `{active_domain}`")
+    b1, b2, _ = st.columns([1.2, 1.3, 2.5])
+    with b1:
+        classify_single = st.button("Classify selected", type="primary", use_container_width=True, key="insp_single")
+    with b2:
+        classify_all = st.button("Batch classify all", use_container_width=True, key="insp_all")
 
     if st.session_state.emails:
         if classify_single:
-            with st.spinner("Invoking Jev AI System One..."):
-                decision = classifier.classify_email(current_email)
-                record = engine.process(current_email, decision)
-                st.session_state.processed_records[current_email.id] = record
-
+            decision = classifier.classify_email(current_email)
+            st.session_state.processed_records[current_email.id] = engine.process(current_email, decision)
         if classify_all:
-            progress_bar = st.progress(0)
+            bar = st.progress(0)
             for idx, em in enumerate(st.session_state.emails):
                 decision = classifier.classify_email(em)
-                record = engine.process(em, decision)
-                st.session_state.processed_records[em.id] = record
-                progress_bar.progress((idx + 1) / len(st.session_state.emails))
-            st.success(f"Successfully processed all {len(st.session_state.emails)} emails!")
+                st.session_state.processed_records[em.id] = engine.process(em, decision)
+                bar.progress((idx + 1) / len(st.session_state.emails))
 
         if current_email.id in st.session_state.processed_records:
             rec = st.session_state.processed_records[current_email.id]
             dec = rec.classification
-
             st.divider()
-            st.markdown(f"### Classification Results: *{current_email.subject}*")
+            s1, s2, s3, s4 = st.columns(4)
+            s1.metric("Category", dec.category)
+            s2.metric("Urgency (Noul)", f"{dec.urgency_probability:.1%}")
+            s3.metric("Severity", f"{dec.severity_score} / 5")
+            s4.metric("Latency", f"{dec.latency_ms} ms")
 
-            col_stat1, col_stat2, col_stat3, col_stat4 = st.columns(4)
-            col_stat1.metric("Category Choice", dec.category.upper())
-            col_stat2.metric("Urgency (Noul)", f"{dec.urgency_probability:.1%}")
-            col_stat3.metric("Severity Score", f"{dec.severity_score} / 5")
-            col_stat4.metric("Latency", f"{dec.latency_ms} ms")
-
-            col_card1, col_card2, col_card3 = st.columns(3)
-
-            with col_card1:
-                st.markdown("#### 🎯 1. `Choice` Primitive")
-                st.write(f"**Predicted Category:** `{dec.category}`")
-                st.write(f"**Confidence:** `{dec.category_confidence:.1%}`")
-                st.write(f"**Suggested Action:** `{dec.suggested_action}`")
-                if dec.category_probabilities:
-                    df_cat = pd.DataFrame(
-                        list(dec.category_probabilities.items()),
-                        columns=["Category", "Probability"],
-                    ).sort_values(by="Probability", ascending=False)
-                    st.caption("Choice Probability Distribution:")
-                    st.bar_chart(df_cat.set_index("Category"))
-
-            with col_card2:
-                st.markdown("#### ⚖️ 2. `Noul` Primitive (Calibrated)")
-                st.write("**Urgency Calibration (0.0 – 1.0):**")
-                st.progress(float(dec.urgency_probability))
-                st.write(f"Score: **{dec.urgency_probability:.1%}** (Threshold: {urgency_thresh:.1%})")
-
-                st.write("**Human Escalation Probability:**")
-                st.progress(float(dec.escalation_probability))
-                st.write(f"Score: **{dec.escalation_probability:.1%}**")
-
-                if dec.urgency_probability >= urgency_thresh:
-                    st.error("🚨 HIGH URGENCY TRIGGERED")
-                else:
-                    st.success("✅ Standard Urgency")
-
-            with col_card3:
-                st.markdown("#### 📊 3. `Score` Primitive (1–5 Rubric)")
-                st.write(f"**Operational Exposure / Severity:** Level {dec.severity_score}/5")
-                st.write(f"**Confidence:** `{dec.severity_confidence:.1%}`")
-                if dec.severity_probabilities:
-                    df_sev = pd.DataFrame(
-                        [{"Severity": f"Sev {k+1}", "Probability": v} for k, v in dec.severity_probabilities.items()]
-                    )
-                    st.caption("Score Rubric Distribution:")
-                    st.bar_chart(df_sev.set_index("Severity"))
-
-            with st.expander("🔍 View Raw Jev AI Response Payload"):
+            p1, p2, p3 = st.columns(3)
+            with p1:
+                with st.container(border=True):
+                    st.markdown('<div class="ag-stage-label">Choice</div>', unsafe_allow_html=True)
+                    st.markdown(f"**{dec.category}** ({dec.category_confidence:.1%})")
+                    if dec.category_probabilities:
+                        df_cat = pd.DataFrame(list(dec.category_probabilities.items()), columns=["Category", "Probability"]).sort_values("Probability", ascending=False)
+                        st.bar_chart(df_cat.set_index("Category"))
+            with p2:
+                with st.container(border=True):
+                    st.markdown('<div class="ag-stage-label">Noul</div>', unsafe_allow_html=True)
+                    st.write(f"Urgency: `{dec.urgency_probability:.1%}`")
+                    st.progress(float(dec.urgency_probability))
+                    st.write(f"Escalation: `{dec.escalation_probability:.1%}`")
+                    st.progress(float(dec.escalation_probability))
+            with p3:
+                with st.container(border=True):
+                    st.markdown('<div class="ag-stage-label">Score</div>', unsafe_allow_html=True)
+                    st.markdown(f"**Level {dec.severity_score} / 5** ({dec.severity_confidence:.1%})")
+                    if dec.severity_probabilities:
+                        df_sev = pd.DataFrame([{"Level": f"L{k+1}", "Probability": v} for k, v in dec.severity_probabilities.items()])
+                        st.bar_chart(df_sev.set_index("Level"))
+            with st.expander("Raw Jev response"):
                 st.json(dec.raw_answers)
         else:
-            st.info("Click **'⚡ Classify Selected Email'** or **'🚀 Batch Classify All Emails'** to run Jev AI.")
+            st.info("Run **Classify selected** or **Batch classify all** to inspect desk predictions.")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# TAB 4: OPERATIONAL DESK BOARD
+# TAB 4: OPERATIONAL DESKS
 # ─────────────────────────────────────────────────────────────────────────────
 with tab_workflow:
-    st.subheader("🚦 Operational Desks & Human Escalations")
-
     if not st.session_state.processed_records:
-        st.warning("No emails have been classified yet. Go to the **Decision Inspector** tab and click Classify.")
+        st.info("No desk classifications yet. Run the classifier in the **Inspector** tab.")
     else:
         records_list = list(st.session_state.processed_records.values())
-
-        critical_escalations = [r for r in records_list if r.workflow.alert_level == "CRITICAL"]
-        warning_escalations = [r for r in records_list if r.workflow.alert_level == "WARNING"]
-
-        if critical_escalations:
-            st.error(f"🚨 **{len(critical_escalations)} CRITICAL Escalation(s) Active!** Immediate specialist intervention required.")
-        elif warning_escalations:
-            st.warning(f"⚠️ **{len(warning_escalations)} Priority Warning(s) Active.** Escalated to operations review.")
-        else:
-            st.success("🟢 All processed emails routed cleanly without critical escalations.")
-
-        active_desks = (
-            CORPORATE_ACTIONS_QUEUE_MAP
-            if active_domain == "corporate_actions"
-            else GENERAL_QUEUE_MAP
-        )
-
-        st.markdown(f"### 📂 Operational Desks: {domain_label}")
-        queue_cols = st.columns(3)
-        distinct_queues = list(active_desks.values())
-
-        for idx, q_name in enumerate(distinct_queues):
-            col_target = queue_cols[idx % 3]
+        active_desks = CORPORATE_ACTIONS_QUEUE_MAP if active_domain == "corporate_actions" else GENERAL_QUEUE_MAP
+        cols = st.columns(3)
+        for idx, q_name in enumerate(active_desks.values()):
             q_records = [r for r in records_list if r.workflow.target_queue == q_name]
-
-            with col_target:
+            with cols[idx % 3]:
                 with st.container(border=True):
-                    st.markdown(f"**{q_name}** ({len(q_records)})")
+                    st.markdown(f"**{q_name}** (`{len(q_records)}`)")
                     if not q_records:
-                        st.caption("No emails in desk queue.")
-                    for q_rec in q_records:
-                        alert_color = {
-                            "CRITICAL": "red",
-                            "WARNING": "orange",
-                            "INFO": "green",
-                        }.get(q_rec.workflow.alert_level, "grey")
-
-                        st.markdown(f":{alert_color}[●] **{q_rec.email.subject[:34]}...**")
-                        st.caption(f"Action: `{q_rec.workflow.suggested_action}` | Tags: {', '.join(q_rec.workflow.tags[:2])}")
+                        st.caption("Empty queue.")
+                    for qr in q_records:
+                        tone = "danger" if qr.workflow.alert_level == "CRITICAL" else ("warn" if qr.workflow.alert_level == "WARNING" else "")
+                        st.markdown(f"{_pill(qr.workflow.alert_level, tone)} `{qr.email.subject[:34]}`", unsafe_allow_html=True)
 
         st.divider()
-        st.markdown("### 📋 Complete Workflow Execution Audit Log")
-
-        log_data = []
-        for r in records_list:
-            log_data.append({
-                "Email ID": r.email.id,
-                "Subject": r.email.subject,
+        log_df = pd.DataFrame([
+            {
+                "ID": r.email.id,
+                "Subject": r.email.subject[:48],
                 "Category": r.classification.category,
-                "Urgency Prob": f"{r.classification.urgency_probability:.1%}",
+                "Urgency": f"{r.classification.urgency_probability:.0%}",
                 "Severity": f"{r.classification.severity_score}/5",
-                "Target Desk / Queue": r.workflow.target_queue,
-                "Escalated?": "🚨 YES" if r.workflow.escalate_to_human else "NO",
-                "Alert Level": r.workflow.alert_level,
-                "Suggested Action": r.workflow.suggested_action,
-                "Tags": " | ".join(r.workflow.tags),
-            })
-
-        st.dataframe(pd.DataFrame(log_data), use_container_width=True)
-
-    if st.session_state.ca_flow_results:
-        st.divider()
-        st.markdown("### 🏛️ Corporate Actions Flow Audit Trail (Jev AI 3 Architecture Questions)")
-        st.caption("Complete audit trail for all corporate actions processed through Jev AI System One and the 4-stage pipeline:")
-
-        ca_audit_data = []
-        for r in st.session_state.ca_flow_results.values():
-            ca_audit_data.append({
-                "Email ID": r.email_id,
-                "Subject": r.subject[:40] + ("..." if len(r.subject) > 40 else ""),
-                "Q1: CA Event Type (Choice)": f"{r.core_decision.event_type} ({r.core_decision.event_type_confidence:.1%})",
-                "Q2: Is Actionable? (Noul)": f"{'YES' if r.core_decision.is_actionable else 'NO'} ({r.core_decision.is_actionable_probability:.1%})",
-                "Q3: Urgency (1-10)": f"{r.core_decision.urgency_score}/10",
-                "Route Decision": r.route,
-                "OCR Applied": "YES" if r.ocr_applied else "NO",
-                "Latency": f"{r.total_latency_ms} ms",
-            })
-        st.dataframe(pd.DataFrame(ca_audit_data), use_container_width=True)
-
-        with st.expander("🔍 Deep-Dive Audit Trail Inspector by Email"):
-            ca_map = {f"[{r.email_id}] {r.subject[:50]}": r for r in st.session_state.ca_flow_results.values()}
-            sel_ca_key = st.selectbox("Select corporate action notice to inspect full audit trail:", list(ca_map.keys()), key="ca_audit_sel")
-            sel_ca = ca_map[sel_ca_key]
-            if sel_ca.audit_trail:
-                for s in sel_ca.audit_trail:
-                    st.markdown(f"**Step {s.step}: {s.stage} — {s.name}** (`{s.latency_ms:.1f} ms`)")
-                    if s.question:
-                        st.markdown(f"- *Question:* {s.question}")
-                    st.markdown(f"- *Selected with AI:* **{s.selected_option}** (Score: `{s.selected_score}`)")
-                    st.markdown(f"- *Decision & Action:* `{s.decision}` ➔ {s.action_taken}")
-
+                "Queue": r.workflow.target_queue,
+                "Escalated": "Yes" if r.workflow.escalate_to_human else "No",
+                "Alert": r.workflow.alert_level,
+            }
+            for r in records_list
+        ])
+        st.dataframe(log_df, hide_index=True, use_container_width=True)

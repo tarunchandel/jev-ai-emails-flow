@@ -7,7 +7,7 @@ def test_parse_raw_text():
     text = """Subject: Test Subject
 From: sender@example.com
 To: receiver@example.com
-Date: Sat, 03 Oct 2026 10:00:00 +0000
+Date: Fri, 15 Jan 2027 10:00:00 +0000
 
 This is the body of the test email.
 It has two lines."""

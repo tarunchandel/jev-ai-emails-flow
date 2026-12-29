@@ -3,10 +3,10 @@
 from __future__ import annotations
 import os
 import re
-import time
 from typing import Optional
 from dotenv import load_dotenv
 
+from src.attachment_security import redact_secrets
 from src.models import (
     ClientNoticeDraft,
     CoreDecisionResult,
@@ -49,8 +49,14 @@ class GeminiService:
         email_msg: EmailMessage,
         attachment: Optional[EmailAttachment] = None,
     ) -> str:
-        """Perform OCR on attached document or image and flatten to structured text."""
+        """Perform OCR on an unencrypted or unlocked attached document and flatten to structured text."""
         att = attachment or (email_msg.attachments[0] if email_msg.attachments else None)
+        if att and att.is_encrypted and att.decryption_status != "UNLOCKED":
+            raise ValueError(
+                f"Refusing OCR on locked attachment '{att.filename}' (status: {att.decryption_status}). "
+                "Decrypt in Stage 2 before calling Gemini Vision OCR."
+            )
+
         filename = att.filename if att else "corporate_action_notice.pdf"
 
         if self.is_live:
@@ -62,12 +68,12 @@ class GeminiService:
         return self._ocr_simulated(email_msg, filename)
 
     def _ocr_live(self, email_msg: EmailMessage, filename: str) -> str:
-        """Execute live Gemini call for document OCR and text flattening."""
+        """Execute live Gemini call for document OCR and text flattening (redacted input)."""
         prompt = (
             "You are a Corporate Actions operations specialist. Extract and flatten all "
             "critical event details from this corporate action notice into normalized text:\n"
-            f"Email Subject: {email_msg.subject}\n"
-            f"Email Body: {email_msg.body}\n"
+            f"Email Subject: {redact_secrets(email_msg.subject)}\n"
+            f"Email Body: {redact_secrets(email_msg.body)}\n"
             f"Attachment: {filename}\n"
             "Include: Event Type, Security Name, ISIN/CUSIP, Key Dates & Cutoff Deadlines, "
             "Election Options (Cash, Shares, Default), Financial Consideration, and Instructions."
@@ -79,7 +85,7 @@ class GeminiService:
         return (response.text or "").strip()
 
     def _ocr_simulated(self, email_msg: EmailMessage, filename: str) -> str:
-        """Deterministic OCR simulator returning domain-accurate text extraction."""
+        """Deterministic OCR simulator returning domain-accurate text extraction (Jan 2027 dates)."""
         text = f"{email_msg.subject} {email_msg.body}".lower()
 
         if "abc corp" in text or "merger" in text:
@@ -93,9 +99,22 @@ class GeminiService:
                 "  - Option 2 (Stock Alternative): Elect 1.15 Delta Tech common shares per share\n"
                 "  - Option 3 (Default / Take No Action): Standard combination (50% cash / 50% shares)\n"
                 "CRITICAL DEADLINES:\n"
-                "  - Custodian Cutoff Deadline: 05-OCT-2026 17:00 EST\n"
-                "  - Depository Expiration: 06-OCT-2026 12:00 EST\n"
+                "  - Custodian Cutoff Deadline: 17-JAN-2027 17:00 EST\n"
+                "  - Depository Expiration: 18-JAN-2027 12:00 EST\n"
                 "OPERATIONAL INSTRUCTION: Solicit client election immediately. Cutoff is within 48 hours."
+            )
+        elif "bond" in text or "redemption" in text or "meridian" in text:
+            return (
+                f"[DOCUMENT FLATTENED VIA GEMINI OCR: {filename}]\n"
+                "EVENT TYPE: Voluntary Early Bond Redemption / Tender Offer\n"
+                "SECURITY: MERIDIAN INDUSTRIAL 5.25% 2029 NOTES (ISIN: US589584AA91)\n"
+                "CONSIDERATION & ELECTION OPTIONS:\n"
+                "  - Option 1 (Tender for Early Cash): 101.25% of par plus accrued interest\n"
+                "  - Option 2 (Default / Hold to Maturity): Retain notes at original coupon\n"
+                "CRITICAL DEADLINES:\n"
+                "  - Custodian Cutoff Deadline: 18-JAN-2027 16:00 EST\n"
+                "  - Settlement Date: 21-JAN-2027\n"
+                "OPERATIONAL INSTRUCTION: Decrypted via Vault key; solicit PM election before cutoff."
             )
         elif "tender" in text or "quantum" in text:
             return (
@@ -103,7 +122,7 @@ class GeminiService:
                 "EVENT TYPE: Voluntary Tender Offer / Takeover Bid\n"
                 "TARGET SECURITY: QUANTUM DYNAMICS CORP (ISIN: US74765A1022)\n"
                 "OFFER TERMS: USD 54.00 Cash OR 1.25 Hyperion Common Shares (US449102108)\n"
-                "DEADLINE: Custodian Cutoff 04-OCT-2026 17:00 EST (Within 24-48 hours)\n"
+                "DEADLINE: Custodian Cutoff 16-JAN-2027 17:00 EST (Within 24-48 hours)\n"
                 "DEFAULT: Retain original shares (Do not tender)\n"
                 "ACTION REQUIRED: Submit valid portfolio election before cutoff."
             )
@@ -113,7 +132,7 @@ class GeminiService:
                 "EVENT TYPE: Voluntary Rights Offering\n"
                 "SECURITY: APEX RENEWABLES PLC (ISIN: GB00B1YW4409)\n"
                 "TERMS: 1 new ordinary share for every 4 existing shares held at 420.00 GBX\n"
-                "DEADLINES: Rights Trading Expiry 05-OCT-2026 12:00 BST | Custodian Cutoff 06-OCT-2026 15:00 BST\n"
+                "DEADLINES: Rights Trading Expiry 17-JAN-2027 12:00 GMT | Custodian Cutoff 18-JAN-2027 15:00 GMT\n"
                 "OPTIONS: 1. Subscribe in Full | 2. Apply for Excess | 3. Sell Rights | 4. Lapse"
             )
         elif "dividend" in text:
@@ -123,7 +142,7 @@ class GeminiService:
                 "SECURITY: TOTALENERGIES SE (ISIN: FR0000120271)\n"
                 "OPTIONS: Option 1: 100% Cash EUR 0.79 | Option 2: Scrip Shares at EUR 58.20\n"
                 "DEFAULT: Cash Dividend\n"
-                "ELECTION CUTOFF: 14-OCT-2026 16:00 CET"
+                "ELECTION CUTOFF: 26-JAN-2027 16:00 CET"
             )
         else:
             return (
@@ -140,13 +159,14 @@ class GeminiService:
         normalized_text: str,
     ) -> ClientNoticeDraft:
         """Draft a client-facing election notice email using Gemini."""
+        safe_text = redact_secrets(normalized_text)
         if self.is_live:
             try:
-                return self._draft_live(email_msg, decision, normalized_text)
+                return self._draft_live(email_msg, decision, safe_text)
             except Exception as exc:
                 print(f"Live Gemini Draft Notice call failed ({exc}); falling back to local generator.")
 
-        return self._draft_simulated(email_msg, decision, normalized_text)
+        return self._draft_simulated(email_msg, decision, safe_text)
 
     def _draft_live(
         self,
@@ -175,7 +195,6 @@ class GeminiService:
         )
         body = (response.text or "").strip()
 
-        # Parse subject or default
         subject_line = f"[ACTION REQUIRED] Corporate Action Election Notice: {decision.event_type.replace('_', ' ')}"
         for line in body.splitlines()[:5]:
             if line.lower().startswith("subject:"):
@@ -203,15 +222,12 @@ class GeminiService:
         """Deterministic generator producing structured, production-ready client election notices."""
         clean_event = decision.event_type.replace("_", " ")
 
-        # Extract security info from text
         isin_match = re.search(r"\b([A-Z]{2}[A-Z0-9]{9}[0-9])\b", normalized_text)
         isin_str = f" (ISIN: {isin_match.group(1)})" if isin_match else ""
 
-        # Extract options
         options = self._extract_options_from_text(normalized_text)
-        options_formatted = "\n".join([f"  • {opt}" for opt in options])
+        options_formatted = "\n".join([f"  - {opt}" for opt in options])
 
-        # Extract deadlines
         deadline_match = re.search(r"(\d{2}-[A-Za-z]{3}-\d{4}\s+\d{2}:\d{2}\s+[A-Z]{2,4})", normalized_text)
         deadline_str = deadline_match.group(1) if deadline_match else "Upcoming Cutoff (See Portal)"
 
@@ -221,39 +237,32 @@ class GeminiService:
 
 We are writing to notify you of an upcoming corporate action event regarding your holdings:
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 CORPORATE ACTION SUMMARY
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+------------------------------------------------------------
 Event Type:         {clean_event}
 Security:           {isin_str.replace(' (', '').replace(')', '') or 'Securities on file'}
 Urgency Priority:   {decision.urgency_score}/10 {'(HIGH URGENCY)' if decision.urgency_score >= 8 else ''}
 Client Cutoff Date: {deadline_str}
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 AVAILABLE ELECTION OPTIONS
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+------------------------------------------------------------
 {options_formatted}
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ACTION REQUIRED & RESPONSE INSTRUCTIONS
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+------------------------------------------------------------
 1. Review the election options detailed above.
-2. Reply directly to this notification with your chosen Option number and designated quantity, OR log in to our Client Portal under 'Corporate Actions Elections'.
+2. Reply directly to this notification with your chosen Option number and designated quantity, OR log in to the Client Portal under Corporate Actions Elections.
 3. All instructions must be received no later than {deadline_str}.
 
-IMPORTANT: If no instructions are received prior to the client deadline, your position will default according to event terms (Option Default).
+IMPORTANT: If no instructions are received prior to the client deadline, your position will default according to event terms.
 
-Please contact the Corporate Actions Desk at ca-desk@apexassetmgmt.com if you have any questions.
-
-Sincerely,
 Corporate Actions Asset Servicing Desk
-Apex Global Asset Management
-"""
+Apex Global Asset Management"""
 
         return ClientNoticeDraft(
             subject=subject,
             recipient_role="Valued Clients / Beneficial Owners",
-            event_summary=f"Mandatory/Voluntary {clean_event} event requiring active election.",
+            event_summary=f"{clean_event} event requiring active beneficial owner election.",
             election_options=options,
             deadline=deadline_str,
             instructions=f"Submit instructions prior to {deadline_str}.",
@@ -266,8 +275,8 @@ Apex Global Asset Management
         opts = []
         for line in text.splitlines():
             line_str = line.strip()
-            if re.match(r"^(?:option|\d+\.|\- option)\s+", line_str, re.IGNORECASE):
-                opts.append(line_str)
+            if re.match(r"^(?:option|\d+\.|\-\s*option)\s+", line_str, re.IGNORECASE):
+                opts.append(line_str.lstrip("- ").strip())
         if not opts:
             opts = [
                 "Option 1: Cash Consideration / Standard Payout",

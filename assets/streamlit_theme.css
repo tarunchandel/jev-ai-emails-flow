@@ -1,0 +1,370 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+/* Light default palette (Antigravity-inspired minimalist aesthetic) */
+:root {
+    --ag-bg: #F8F9FA;
+    --ag-surface: #FFFFFF;
+    --ag-surface-alt: #F3F4F6;
+    --ag-border: #E5E7EB;
+    --ag-border-strong: #D1D5DB;
+    --ag-text: #111827;
+    --ag-text-secondary: #4B5563;
+    --ag-text-muted: #6B7280;
+    --ag-accent: #2563EB;
+    --ag-accent-soft: #EFF6FF;
+    --ag-success: #059669;
+    --ag-success-soft: #ECFDF5;
+    --ag-warn: #D97706;
+    --ag-warn-soft: #FFFBEB;
+    --ag-danger: #DC2626;
+    --ag-danger-soft: #FEF2F2;
+    --ag-radius: 10px;
+    --ag-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --ag-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+html, body, [class*="css"] {
+    font-family: var(--ag-sans) !important;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* Main workspace spacing & calm canvas */
+.stApp {
+    background-color: var(--ag-bg);
+    color: var(--ag-text);
+}
+
+.block-container {
+    padding-top: 1.75rem !important;
+    padding-bottom: 3rem !important;
+    max-width: 1280px !important;
+}
+
+/* Sidebar: clean flat surface with hairline divider */
+section[data-testid="stSidebar"] {
+    background-color: var(--ag-surface) !important;
+    border-right: 1px solid var(--ag-border) !important;
+}
+
+section[data-testid="stSidebar"] .block-container {
+    padding-top: 1.25rem !important;
+}
+
+/* Headings */
+h1, h2, h3, h4 {
+    color: var(--ag-text) !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.02em !important;
+}
+
+h1 { font-size: 1.6rem !important; margin-bottom: 0.25rem !important; }
+h2 { font-size: 1.2rem !important; }
+h3 { font-size: 1.02rem !important; }
+h4 { font-size: 0.92rem !important; }
+
+/* Code & monospace tokens */
+code, pre, [data-testid="stCodeBlock"] {
+    font-family: var(--ag-mono) !important;
+}
+
+/* Bordered containers -> crisp flat hairline cards */
+div[data-testid="stVerticalBlockBorderWrapper"] {
+    background-color: var(--ag-surface) !important;
+    border: 1px solid var(--ag-border) !important;
+    border-radius: var(--ag-radius) !important;
+    box-shadow: none !important;
+}
+
+/* Metrics */
+div[data-testid="stMetric"] {
+    background-color: var(--ag-surface);
+    border: 1px solid var(--ag-border);
+    border-radius: var(--ag-radius);
+    padding: 0.85rem 1rem !important;
+}
+
+div[data-testid="stMetricLabel"] {
+    font-size: 0.72rem !important;
+    font-weight: 500 !important;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ag-text-muted) !important;
+}
+
+div[data-testid="stMetricValue"] {
+    font-size: 1.15rem !important;
+    font-weight: 600 !important;
+    color: var(--ag-text) !important;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Underline tabs */
+.stTabs [data-baseweb="tab-list"] {
+    gap: 1.5rem;
+    border-bottom: 1px solid var(--ag-border);
+    padding-bottom: 0;
+}
+
+.stTabs [data-baseweb="tab"] {
+    font-size: 0.875rem !important;
+    font-weight: 500 !important;
+    color: var(--ag-text-muted) !important;
+    padding: 0.6rem 0.1rem !important;
+    background: transparent !important;
+    border: none !important;
+}
+
+.stTabs [aria-selected="true"] {
+    color: var(--ag-text) !important;
+    font-weight: 600 !important;
+}
+
+.stTabs [data-baseweb="tab-highlight"] {
+    background-color: var(--ag-accent) !important;
+    height: 2px !important;
+}
+
+/* Buttons */
+.stButton > button {
+    border-radius: 8px !important;
+    font-weight: 500 !important;
+    font-size: 0.84rem !important;
+    border: 1px solid var(--ag-border-strong) !important;
+    box-shadow: none !important;
+    transition: background-color 140ms ease, border-color 140ms ease !important;
+}
+
+.stButton > button[kind="primary"] {
+    background-color: var(--ag-text) !important;
+    border-color: var(--ag-text) !important;
+    color: #FFFFFF !important;
+}
+
+.stButton > button[kind="primary"]:hover {
+    background-color: #1F2937 !important;
+}
+
+/* Expanders */
+div[data-testid="stExpander"] {
+    background-color: var(--ag-surface) !important;
+    border: 1px solid var(--ag-border) !important;
+    border-radius: var(--ag-radius) !important;
+    box-shadow: none !important;
+}
+
+/* Dividers */
+hr {
+    border-color: var(--ag-border) !important;
+    margin: 1.25rem 0 !important;
+}
+
+/* Custom Antigravity-style UI primitives */
+.ag-header-bar {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+.ag-brand {
+    font-size: 1.45rem;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    color: var(--ag-text);
+    line-height: 1.2;
+}
+
+.ag-brand-muted {
+    color: var(--ag-text-muted);
+    font-weight: 400;
+}
+
+.ag-subtitle {
+    font-size: 0.88rem;
+    color: var(--ag-text-secondary);
+    margin-bottom: 1rem;
+    line-height: 1.5;
+}
+
+.ag-status-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1.15rem;
+}
+
+.ag-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.25rem 0.65rem;
+    border: 1px solid var(--ag-border);
+    border-radius: 999px;
+    background: var(--ag-surface);
+    color: var(--ag-text-secondary);
+    font-size: 0.75rem;
+    font-weight: 500;
+    font-family: var(--ag-mono);
+}
+
+.ag-chip.ok {
+    color: var(--ag-success);
+    background: var(--ag-success-soft);
+    border-color: #A7F3D0;
+}
+
+.ag-chip.warn {
+    color: var(--ag-warn);
+    background: var(--ag-warn-soft);
+    border-color: #FDE68A;
+}
+
+.ag-chip.danger {
+    color: var(--ag-danger);
+    background: var(--ag-danger-soft);
+    border-color: #FECACA;
+}
+
+.ag-chip.accent {
+    color: var(--ag-accent);
+    background: var(--ag-accent-soft);
+    border-color: #BFDBFE;
+}
+
+.ag-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    display: inline-block;
+}
+
+.ag-stage-label {
+    font-family: var(--ag-mono);
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ag-text-muted);
+    margin-bottom: 0.25rem;
+}
+
+.ag-stage-title {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--ag-text);
+    margin-bottom: 0.4rem;
+}
+
+.ag-kv-line {
+    font-size: 0.8rem;
+    color: var(--ag-text-secondary);
+    line-height: 1.5;
+    margin-bottom: 0.2rem;
+}
+
+.ag-mono {
+    font-family: var(--ag-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+.ag-vault-row {
+    border: 1px solid var(--ag-border);
+    border-radius: 8px;
+    padding: 0.45rem 0.65rem;
+    margin-bottom: 0.4rem;
+    background: var(--ag-bg);
+}
+
+.ag-vault-key {
+    font-family: var(--ag-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--ag-text);
+}
+
+.ag-vault-meta {
+    font-size: 0.68rem;
+    color: var(--ag-text-muted);
+}
+
+/* Equal-height stage cards */
+div[data-testid="stHorizontalBlock"] div[data-testid="stVerticalBlockBorderWrapper"] {
+    min-height: 158px;
+}
+
+/* Clean minimal HTML table (adapts cleanly to Light & Dark themes) */
+.ag-table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--ag-surface);
+    border: 1px solid var(--ag-border);
+    border-radius: var(--ag-radius);
+    font-size: 0.8rem;
+    overflow: hidden;
+}
+
+.ag-table th {
+    text-align: left;
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ag-text-muted);
+    background: var(--ag-surface-alt);
+    padding: 0.55rem 0.65rem;
+    border-bottom: 1px solid var(--ag-border);
+    white-space: nowrap;
+}
+
+.ag-table td {
+    padding: 0.55rem 0.65rem;
+    border-bottom: 1px solid var(--ag-border);
+    color: var(--ag-text);
+    vertical-align: middle;
+    white-space: nowrap;
+}
+
+.ag-table tr:last-child td {
+    border-bottom: none;
+}
+
+/* Optional dark mode override class (when user toggles Dark in sidebar) */
+.ag-dark .stApp,
+.stApp.ag-dark {
+    --ag-bg: #0E0E10;
+    --ag-surface: #161619;
+    --ag-surface-alt: #1E1E22;
+    --ag-border: rgba(255, 255, 255, 0.09);
+    --ag-border-strong: rgba(255, 255, 255, 0.16);
+    --ag-text: #F4F4F5;
+    --ag-text-secondary: #A1A1AA;
+    --ag-text-muted: #71717A;
+    --ag-accent: #6E9EF6;
+    --ag-accent-soft: rgba(110, 158, 246, 0.12);
+    --ag-success: #34D399;
+    --ag-success-soft: rgba(52, 211, 153, 0.12);
+    --ag-warn: #FBBF24;
+    --ag-warn-soft: rgba(251, 191, 36, 0.12);
+    --ag-danger: #F87171;
+    --ag-danger-soft: rgba(248, 113, 113, 0.12);
+}
+
+.ag-dark section[data-testid="stSidebar"] {
+    background-color: #121215 !important;
+    border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+.ag-dark .stButton > button {
+    background-color: #1E1E22 !important;
+    color: #F4F4F5 !important;
+    border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+.ag-dark .stButton > button[kind="primary"] {
+    background-color: #F4F4F5 !important;
+    border-color: #F4F4F5 !important;
+    color: #0E0E10 !important;
+}

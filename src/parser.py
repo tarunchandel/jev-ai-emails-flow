@@ -1,4 +1,4 @@
-"""Email parsing module supporting .eml, .json, and raw text files with attachment detection."""
+"""Email parsing module supporting .eml, .json, and raw text files with attachment & encryption detection."""
 
 from __future__ import annotations
 import email
@@ -20,18 +20,64 @@ def _strip_html(html_content: str) -> str:
     return clean.strip()
 
 
-def _infer_attachments_from_text(body: str, subject: str) -> List[EmailAttachment]:
-    """Detect explicit mentions of attached PDFs or documents in context."""
+def _detect_encryption_hint(
+    filename: str,
+    payload: Optional[bytes],
+    headers: dict[str, str],
+    body: str,
+    subject: str,
+) -> tuple[bool, Optional[str]]:
+    """Detect password-protected/encrypted attachments from headers, payload markers, or email cues."""
+    fn_lower = (filename or "").lower()
+    is_zip = fn_lower.endswith(".zip")
+    enc_type = "ZIP-AES256" if is_zip else "PDF-AES256"
+
+    # Explicit header marker used by custodian feeds / demo fixtures
+    hdr_enc = headers.get("X-Attachment-Encrypted", headers.get("x-attachment-encrypted", "")).lower()
+    if hdr_enc in ("true", "1", "yes", "aes256", "pdf-aes256", "zip-aes256"):
+        resolved_type = "ZIP-AES256" if ("zip" in hdr_enc or is_zip) else "PDF-AES256"
+        return True, resolved_type
+
+    # Payload encryption marker (PDF /Encrypt dictionary or simulated encrypted fixture header)
+    if payload:
+        head = payload[:2048]
+        if b"/Encrypt" in head or b"ENCRYPTED" in head:
+            return True, enc_type
+
+    # Textual cues referencing encrypted / password-protected attached document
+    text = f"{subject}\n{body}".lower()
+    if re.search(r"\b(password[\s\-]protected|encrypted\s+(?:pdf|zip|file|document|attachment|proxy)|requires\s+a?\s*password|master\s+password)\b", text):
+        return True, enc_type
+
+    return False, None
+
+
+def _infer_attachments_from_text(
+    body: str,
+    subject: str,
+    headers: Optional[dict[str, str]] = None,
+) -> List[EmailAttachment]:
+    """Detect explicit mentions of attached PDFs/ZIPs/documents in context."""
     text = f"{subject}\n{body}".lower()
     inferred: List[EmailAttachment] = []
+    hdrs = headers or {}
 
-    # Check for explicit PDF/image attachment cues
-    pdf_match = re.search(r"attached\s+([a-zA-Z0-9_\-\s]{3,35}\.(?:pdf|png|jpg|tiff|tif|docx))", text, re.IGNORECASE)
+    pdf_match = re.search(r"attached\s+([a-zA-Z0-9_\-\s]{3,40}\.(?:pdf|zip|png|jpg|tiff|tif|docx))", text, re.IGNORECASE)
     if pdf_match:
         fn = pdf_match.group(1).strip()
-        inferred.append(EmailAttachment(filename=fn, content_type="application/pdf", is_mock=True))
-    elif re.search(r"\b(attached\s+(corporate\s+proxy\s+document|tender\s+document|prospectus|ballot|pdf|file|form))\b", text, re.IGNORECASE):
-        # Specific name extraction
+        ctype = "application/zip" if fn.lower().endswith(".zip") else "application/pdf"
+        is_enc, enc_type = _detect_encryption_hint(fn, None, hdrs, body, subject)
+        inferred.append(
+            EmailAttachment(
+                filename=fn,
+                content_type=ctype,
+                is_mock=True,
+                is_encrypted=is_enc,
+                encryption_type=enc_type,
+                decryption_status="PENDING_PASSWORD" if is_enc else "NOT_REQUIRED",
+            )
+        )
+    elif re.search(r"\b(attached\s+(corporate\s+proxy\s+document|tender\s+document|prospectus|ballot|pdf|zip|file|form))\b", text, re.IGNORECASE):
         if "proxy" in text:
             fn = "corporate_proxy_restructuring_document.pdf"
         elif "tender" in text:
@@ -40,9 +86,21 @@ def _infer_attachments_from_text(body: str, subject: str) -> List[EmailAttachmen
             fn = "rights_offering_circular.pdf"
         elif "merger" in text:
             fn = "merger_proxy_statement.pdf"
+        elif "redemption" in text or "bond" in text:
+            fn = "bond_redemption_notice.pdf"
         else:
             fn = "corporate_action_details.pdf"
-        inferred.append(EmailAttachment(filename=fn, content_type="application/pdf", is_mock=True))
+        is_enc, enc_type = _detect_encryption_hint(fn, None, hdrs, body, subject)
+        inferred.append(
+            EmailAttachment(
+                filename=fn,
+                content_type="application/pdf",
+                is_mock=True,
+                is_encrypted=is_enc,
+                encryption_type=enc_type,
+                decryption_status="PENDING_PASSWORD" if is_enc else "NOT_REQUIRED",
+            )
+        )
 
     return inferred
 
@@ -55,11 +113,13 @@ def parse_eml_bytes(data: bytes, file_path: Optional[str] = None) -> EmailMessag
     sender = str(msg.get("from", "") or "")
     recipient = str(msg.get("to", "") or "")
     date_str = str(msg.get("date", "") or "")
+    in_reply_to = str(msg.get("in-reply-to", "") or "").strip("<> ") or None
+    references = str(msg.get("references", "") or "").strip() or None
 
     headers = {k: str(v) for k, v in msg.items()}
 
     body_text = ""
-    attachments: List[EmailAttachment] = []
+    raw_attachments: List[tuple[str, str, Optional[bytes]]] = []
 
     if msg.is_multipart():
         for part in msg.walk():
@@ -68,16 +128,9 @@ def parse_eml_bytes(data: bytes, file_path: Optional[str] = None) -> EmailMessag
             filename = part.get_filename()
 
             if "attachment" in content_disposition.lower() or filename:
-                att_fn = filename or f"attachment_{len(attachments)+1}.pdf"
+                att_fn = filename or f"attachment_{len(raw_attachments)+1}.pdf"
                 payload = part.get_payload(decode=True)
-                size_bytes = len(payload) if payload else 0
-                attachments.append(
-                    EmailAttachment(
-                        filename=att_fn,
-                        content_type=content_type or "application/pdf",
-                        size_bytes=size_bytes,
-                    )
-                )
+                raw_attachments.append((att_fn, content_type or "application/pdf", payload))
                 continue
 
             if content_type == "text/plain":
@@ -100,8 +153,23 @@ def parse_eml_bytes(data: bytes, file_path: Optional[str] = None) -> EmailMessag
     msg_id = headers.get("Message-ID") or f"eml-{uuid.uuid4().hex[:8]}"
     cleaned_body = body_text.strip()
 
+    attachments: List[EmailAttachment] = []
+    for att_fn, content_type, payload in raw_attachments:
+        size_bytes = len(payload) if payload else 0
+        is_enc, enc_type = _detect_encryption_hint(att_fn, payload, headers, cleaned_body, subject)
+        attachments.append(
+            EmailAttachment(
+                filename=att_fn,
+                content_type=content_type,
+                size_bytes=size_bytes,
+                is_encrypted=is_enc,
+                encryption_type=enc_type,
+                decryption_status="PENDING_PASSWORD" if is_enc else "NOT_REQUIRED",
+            )
+        )
+
     if not attachments:
-        attachments = _infer_attachments_from_text(cleaned_body, subject)
+        attachments = _infer_attachments_from_text(cleaned_body, subject, headers=headers)
 
     return EmailMessage(
         id=str(msg_id).strip("<> "),
@@ -112,6 +180,8 @@ def parse_eml_bytes(data: bytes, file_path: Optional[str] = None) -> EmailMessag
         body=cleaned_body,
         raw_headers=headers,
         source_file=file_path,
+        in_reply_to=in_reply_to,
+        references=references,
         attachments=attachments,
     )
 
@@ -126,7 +196,7 @@ def parse_json_data(data: Union[str, dict], file_path: Optional[str] = None) -> 
     items = parsed if isinstance(parsed, list) else [parsed]
     results: List[EmailMessage] = []
 
-    for idx, item in enumerate(items):
+    for item in items:
         msg_id = (
             item.get("id")
             or item.get("message_id")
@@ -134,24 +204,43 @@ def parse_json_data(data: Union[str, dict], file_path: Optional[str] = None) -> 
         )
         body = item.get("body") or item.get("content", "")
         subject = item.get("subject", "")
+        headers = item.get("headers", {}) or {}
 
         attachments: List[EmailAttachment] = []
         raw_att = item.get("attachments", [])
         for att in raw_att:
             if isinstance(att, dict):
+                fn = att.get("filename", "document.pdf")
+                is_enc = bool(att.get("is_encrypted", False))
+                enc_type = att.get("encryption_type")
+                if not is_enc:
+                    is_enc, enc_type = _detect_encryption_hint(fn, None, headers, body, subject)
+                elif not enc_type:
+                    enc_type = "ZIP-AES256" if fn.lower().endswith(".zip") else "PDF-AES256"
                 attachments.append(
                     EmailAttachment(
-                        filename=att.get("filename", "document.pdf"),
+                        filename=fn,
                         content_type=att.get("content_type", "application/pdf"),
                         size_bytes=att.get("size_bytes", 0),
                         extracted_text=att.get("extracted_text"),
+                        is_encrypted=is_enc,
+                        encryption_type=enc_type,
+                        decryption_status="PENDING_PASSWORD" if is_enc else "NOT_REQUIRED",
                     )
                 )
             elif isinstance(att, str):
-                attachments.append(EmailAttachment(filename=att))
+                is_enc, enc_type = _detect_encryption_hint(att, None, headers, body, subject)
+                attachments.append(
+                    EmailAttachment(
+                        filename=att,
+                        is_encrypted=is_enc,
+                        encryption_type=enc_type,
+                        decryption_status="PENDING_PASSWORD" if is_enc else "NOT_REQUIRED",
+                    )
+                )
 
         if not attachments:
-            attachments = _infer_attachments_from_text(body, subject)
+            attachments = _infer_attachments_from_text(body, subject, headers=headers)
 
         msg = EmailMessage(
             id=str(msg_id),
@@ -160,8 +249,10 @@ def parse_json_data(data: Union[str, dict], file_path: Optional[str] = None) -> 
             recipient=item.get("recipient") or item.get("to", ""),
             date=item.get("date"),
             body=body,
-            raw_headers=item.get("headers", {}),
+            raw_headers=headers,
             source_file=file_path,
+            in_reply_to=item.get("in_reply_to"),
+            references=item.get("references"),
             attachments=attachments,
         )
         results.append(msg)
@@ -203,10 +294,10 @@ def parse_raw_text(text: str, file_path: Optional[str] = None) -> EmailMessage:
         first_line = body.splitlines()[0]
         subject = first_line[:60]
 
-    attachments = _infer_attachments_from_text(body, subject)
+    attachments = _infer_attachments_from_text(body, subject, headers=headers)
 
     return EmailMessage(
-        id=f"txt-{uuid.uuid4().hex[:8]}",
+        id=headers.get("message-id", f"txt-{uuid.uuid4().hex[:8]}").strip("<> "),
         subject=subject,
         sender=sender,
         recipient=recipient,
@@ -214,6 +305,8 @@ def parse_raw_text(text: str, file_path: Optional[str] = None) -> EmailMessage:
         body=body,
         raw_headers=headers,
         source_file=file_path,
+        in_reply_to=headers.get("in-reply-to"),
+        references=headers.get("references"),
         attachments=attachments,
     )
 
@@ -236,7 +329,7 @@ def load_email_file(file_path: Union[str, Path]) -> List[EmailMessage]:
 
 
 def load_emails_from_directory(dir_path: Union[str, Path]) -> List[EmailMessage]:
-    """Scan directory recursively for supported email files and parse them."""
+    """Scan directory for supported email files and parse them."""
     p = Path(dir_path)
     if not p.exists() or not p.is_dir():
         return []
